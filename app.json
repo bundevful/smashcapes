@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Smashcapes",
+    "slug": "smashcapes",
+    "version": "0.8.3",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#141722",
+    "android": {
+      "package": "app.smashcapes.mobile",
+      "versionCode": 11,
+      "adaptiveIcon": {
+        "foregroundImage": "./mobile/assets/brand/adaptive.png",
+        "backgroundColor": "#141722"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "app.smashcapes.mobile"
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./mobile/assets/brand/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ],
+    "icon": "./mobile/assets/brand/icon.png"
+  }
+}

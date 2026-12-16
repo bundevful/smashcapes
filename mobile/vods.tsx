@@ -1,0 +1,105 @@
+import React, { useMemo, useState } from 'react';
+import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import type { Period, Venue } from './api';
+import type { ImportedEvent } from '../shared/startgg.mjs';
+import { findPlayerVods, vodChannels } from '../shared/vods.mjs';
+import type { VodSet } from '../shared/vods.mjs';
+import { Button, Dropdown, Panel, RemoteArt, showDate, styles, theme } from './ui';
+import { saveYouTubeKey, useVodSearch, useYouTubeKey } from './youtube-search';
+
+export const vodUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+
+export function ProfileVods({ playerId, playerTag, events, period, venue, active, refreshSince, openSet }: {
+  playerId: string; playerTag: string; events: ImportedEvent[]; period: Period; venue: Venue;
+  active: boolean; refreshSince: number; openSet: (id: string) => void;
+}) {
+  const [selected, setSelected] = useState('');
+  const [draftKey, setDraftKey] = useState('');
+  const [keyError, setKeyError] = useState('');
+  const [editingKey, setEditingKey] = useState(false);
+  const web = Platform.OS === 'web';
+  const key = useYouTubeKey();
+  const history = useMemo(() => {
+    const since = Date.now() / 1000 - (period === 'quarter' ? 90 : 365) * 86400;
+    return events.filter(event => (period === 'all' || event.at >= since) &&
+      (venue === 'all' || event.online === (venue === 'online')));
+  }, [events, period, venue]);
+  const tournaments = [...new Set(history.map(event => event.tournament).filter(Boolean))];
+  const eventFilter = tournaments.includes(selected) ? selected : '';
+  const scope = eventFilter ? [eventFilter] : tournaments.slice(0, web ? 2 : 3);
+  const channelQuery = eventFilter ? `${eventFilter} ${playerTag}` : playerTag;
+  const queries = [...Object.keys(vodChannels).map(channel => ({ channel, text: channelQuery })),
+    ...scope.map(event => `${event} ${playerTag}`)];
+  const replaySearch = useVodSearch(queries, active, refreshSince);
+  const rows = useMemo(() => {
+    const sets: VodSet[] = [];
+    for (const event of history) {
+      if (eventFilter && event.tournament !== eventFilter) continue;
+      const entrants = new Map(event.entrants.map(entrant => [entrant.id, entrant]));
+      for (const set of event.sets) {
+        const first = entrants.get(set.a);
+        const second = entrants.get(set.b);
+        if (!first || !second || (first.playerId !== playerId && second.playerId !== playerId)) continue;
+        sets.push({ id: set.id, at: set.at, event: event.tournament, round: set.round,
+          players: [first, second].map(entrant => [entrant.tag, entrant.alias].filter(Boolean)) });
+      }
+    }
+    const aliases = new Set([playerTag]);
+    for (const event of history) {
+      const player = event.entrants.find(entrant => entrant.playerId === playerId);
+      if (player?.alias) aliases.add(player.alias);
+    }
+    return findPlayerVods(replaySearch.videos, sets, [...aliases], {
+      event: eventFilter, allowUnknownEvents: period === 'all' && venue === 'all',
+    });
+  }, [eventFilter, history, period, playerId, playerTag, replaySearch.videos, venue]);
+
+  async function saveKey() {
+    setKeyError('');
+    try {
+      await saveYouTubeKey(draftKey);
+      setDraftKey('');
+      setEditingKey(false);
+    } catch {
+      setKeyError('Could not store the API key in this browser.');
+    }
+  }
+
+  return <Panel title="VODs">
+    {web && (!key || editingKey) && <View style={styles.fighter}>
+      <Text style={styles.small}>Add a YouTube Data API key to search directly from this browser.</Text>
+      <TextInput accessibilityLabel="YouTube Data API key" placeholder="YouTube Data API key"
+        placeholderTextColor={theme.muted} secureTextEntry autoCapitalize="none" autoCorrect={false}
+        value={draftKey} onChangeText={setDraftKey} style={styles.modalInput} />
+      <View style={styles.wrap}>
+        <Button label="Save key" disabled={!draftKey.trim()} onPress={() => { void saveKey(); }} />
+        {!!key && <Button label="Cancel" onPress={() => setEditingKey(false)} />}
+      </View>
+      {!!keyError && <Text style={styles.lossText}>{keyError}</Text>}
+    </View>}
+    {(!web || !!key) && <>
+      <View style={styles.wrap}>
+        {!!tournaments.length && <Dropdown label="Search tournament" selected={eventFilter} onChange={setSelected}
+          options={[{ value: '', label: 'All tournaments' }, ...tournaments.map(event => ({ value: event, label: event }))]} />}
+        {web && !editingKey && <Button label="Change YouTube key" onPress={() => setEditingKey(true)} />}
+      </View>
+      {replaySearch.loading && <Text accessibilityLiveRegion="polite" style={styles.muted}>Searching the approved channels…</Text>}
+      {replaySearch.error && <Text style={styles.lossText}>YouTube search is unavailable. Try reopening VODs in a moment.</Text>}
+      {!rows.length && !replaySearch.loading && !replaySearch.error &&
+        <Text style={styles.muted}>{tournaments.length ? 'No matching replays found for these tournaments.' : 'No matching replays found on the approved channels.'}</Text>}
+    </>}
+    {rows.map(({ video, event, at, match }) => <View key={video[0]} style={[styles.panel, { padding: 9, gap: 8 }]}>
+      <View style={styles.profileIdentity}>
+        <RemoteArt uri={`https://i.ytimg.com/vi/${video[0]}/mqdefault.jpg`} width={104} height={59} />
+        <View style={styles.flex}>
+          <Text style={styles.rowTitle}>{match ? match.players.map(names => names[0]).join(' vs. ') : video[2]}</Text>
+          <Text style={styles.small}>{[event, match?.round, showDate(at), vodChannels[video[1]]].filter(Boolean).join(' · ')}</Text>
+        </View>
+      </View>
+      <View style={styles.wrap}>
+        <Button label="Watch VOD ↗" onPress={() => { void Linking.openURL(vodUrl(video[0])).catch(console.warn); }} />
+        {!!match && <Button label="View set" onPress={() => openSet(match.id)} />}
+      </View>
+    </View>)}
+  </Panel>;
+}

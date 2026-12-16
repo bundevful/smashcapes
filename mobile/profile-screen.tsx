@@ -1,0 +1,424 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import type { EventResult, FighterRecord, Period, Player, Profile, ProfileLink, Rival, Venue } from './api';
+import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, RemoteArt, count, percent, record, showDate, startgg, styles, theme } from './ui';
+import { buildDirectory, deviceProfile, mergeEvents } from '../shared/device-index.mjs';
+import { readPlayerHistory, readProfileLinks } from '../shared/player-history.mjs';
+import type { ImportedEvent } from '../shared/startgg.mjs';
+import type { CachedRequest } from './query-cache';
+import { characterRoles } from '../shared/character-roles.mjs';
+import { usePageRefresh } from './page-refresh';
+
+import { periods, venues } from './profile-filters';
+import { Scout, SetRow, Trends } from './profile-insights';
+import { SaveButton } from './saved';
+import { ProfileVods } from './vods';
+import { EventCard, usePages } from './event-screens';
+import { readUpcomingEvents } from '../shared/account-data.mjs';
+import { describeLocation } from '../shared/profile-location.mjs';
+
+const tabs = ['Overview', 'Scout', 'Matchups', 'Rivalries', 'Trends', 'Events', 'Sets', 'VODs'] as const;
+type Tab = typeof tabs[number];
+const categories = tabs.map(value => ({ value, label: value }));
+const iconStyle = { width: 31, height: 31, alignItems: 'center', justifyContent: 'center',
+  backgroundColor: '#edf0f8', borderRadius: 7 } as const;
+const iconArt = { width: 19, height: 19 } as const;
+const startggIcon = require('./assets/connections/startgg.png');
+const connectionIcons: Record<string, number> = {
+  twitter: require('./assets/connections/twitter.png'),
+  twitch: require('./assets/connections/twitch.png'),
+  discord: require('./assets/connections/discord.png'),
+  steam: require('./assets/connections/steam.png'),
+  xbox: require('./assets/connections/xbox.png'),
+  epic: require('./assets/connections/epic.png'),
+  battlenet: require('./assets/connections/battlenet.png'),
+  riot: require('./assets/connections/riot.png'),
+};
+
+function Metric({ value, label, detail }: { value: string | number; label: string; detail?: string }) {
+  return (
+    <View style={styles.metric}>
+      <Text style={styles.small}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+      {detail && <Text style={styles.small}>{detail}</Text>}
+    </View>
+  );
+}
+
+function EventRow({ item, openEvent, showUpsets = false }: {
+  item: EventResult; openEvent: (id: string) => void; showUpsets?: boolean;
+}) {
+  const upsetWins = showUpsets ? item.upsets.filter(set => set.won).length : 0;
+  const upsetLosses = showUpsets ? item.upsets.length - upsetWins : 0;
+  return (
+    <Pressable accessibilityRole="link" onPress={() => openEvent(item.id)}
+      style={({ pressed }) => [styles.dataRow, pressed && styles.pressed]}>
+      <RemoteArt uri={item.thumbnail} width={46} height={46} />
+      <View style={styles.placement}><Text style={styles.number}>{item.placement ? `#${item.placement}` : '—'}</Text></View>
+      <View style={styles.flex}>
+        <Text style={styles.rowTitle}>{item.tournament}</Text>
+        <Text style={styles.small}>{[item.name, showDate(item.at), item.online ? 'Online' : item.location].filter(Boolean).join(' · ')}</Text>
+        <Text style={styles.small}>{[item.seed ? `Seed #${item.seed}` : '', count(item.size, 'entrant')].filter(Boolean).join(' · ')}</Text>
+      </View>
+      <View style={{ alignItems: 'flex-end' }}>
+        <Text style={styles.accent}>{record(item)}</Text>
+        {upsetWins + upsetLosses > 0 && <View style={{ flexDirection: 'row', gap: 6 }}>
+          {upsetWins > 0 && <Text accessibilityLabel={count(upsetWins, 'upset win')}
+            style={[styles.small, { color: theme.positive }]}>↑{upsetWins}</Text>}
+          {upsetLosses > 0 && <Text accessibilityLabel={`${upsetLosses} upset ${upsetLosses === 1 ? 'loss' : 'losses'}`}
+            style={[styles.small, { color: theme.loss }]}>↓{upsetLosses}</Text>}
+        </View>}
+      </View>
+    </Pressable>
+  );
+}
+
+function LatestEvent({ item, openEvent, openSet }: {
+  item: EventResult; openEvent: (id: string) => void; openSet: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const wins = item.upsets.filter(set => set.won);
+  const losses = item.upsets.filter(set => !set.won);
+  const preview = item.upsets.filter(set => set === wins[0] || set === losses[0]);
+  const highlights = expanded ? item.upsets : preview;
+
+  return <View style={styles.fighter}>
+    <EventRow item={item} openEvent={openEvent} />
+    {highlights.map(set => <Pressable key={set.id} accessibilityRole="link" onPress={() => openSet(set.id)}
+      accessibilityLabel={`${set.won ? 'Upset win over' : 'Upset loss to'} ${set.opponent}, view set`}
+      style={({ pressed }) => [styles.dataRow, { paddingHorizontal: 8, marginLeft: 12 }, pressed && styles.pressed]}>
+      <View style={styles.flex}>
+        <Text style={set.won ? [styles.text, styles.accent] : styles.lossText}>
+          {set.won ? 'Upset win over' : 'Upset loss to'} {set.opponent}
+        </Text>
+        <Text style={styles.small}>
+          {[`Seed #${set.playerSeed} vs. #${set.opponentSeed}`, set.round].filter(Boolean).join(' · ')}
+        </Text>
+      </View>
+      {!!set.score && <Text style={styles.number}>{set.score}</Text>}
+    </Pressable>)}
+    {item.upsets.length > preview.length && <Button
+      label={expanded ? 'Show fewer upsets' : `Show all ${item.upsets.length} upsets`}
+      onPress={() => setExpanded(previous => !previous)} />}
+  </View>;
+}
+
+function FighterRow({ row, title }: { row: FighterRecord; title?: string }) {
+  const total = row.wins + row.losses;
+  return (
+    <View style={styles.dataRow}>
+      <FighterArt name={row.name} size={34} />
+      <View style={styles.flex}>
+        <Text style={styles.rowTitle}>{title ?? row.name}</Text>
+        <Text style={styles.small}>{count(total, 'game')}</Text>
+      </View>
+      <Text style={styles.number}>{record(row)}</Text>
+      <Text style={styles.rate}>{percent(row.wins, total)}</Text>
+    </View>
+  );
+}
+
+function RivalRow({ rival, expanded, toggle, open, openSet }: {
+  rival: Rival; expanded: boolean; toggle: () => void; open: () => void; openSet: (id: string) => void;
+}) {
+  return (
+    <View style={styles.rival}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggle}
+        style={({ pressed }) => [styles.dataRow, pressed && styles.pressed]}>
+        <Avatar tag={rival.name} uri={rival.avatar} />
+        <View style={styles.flex}>
+          <Text style={styles.rowTitle}>{rival.name}</Text>
+          <Text style={styles.small}>{count(rival.wins + rival.losses, 'set')}</Text>
+        </View>
+        <Text style={styles.number}>{record(rival)}</Text>
+        <Text style={styles.accent}>{expanded ? '−' : '+'}</Text>
+      </Pressable>
+      {expanded && <View style={styles.rivalBody}>
+        <Button label={`Open ${rival.name}’s profile`} onPress={open} />
+        {rival.recent.map(set => <SetRow key={set.id} set={set} openSet={openSet} />)}
+      </View>}
+    </View>
+  );
+}
+
+function Overview({ profile, threshold, switchTab, openEvent, openSet }: {
+  profile: Profile; threshold: number; switchTab: (tab: Tab) => void;
+  openEvent: (id: string) => void; openSet: (id: string) => void;
+}) {
+  const recent = profile.sets.slice(0, 10);
+  const formWins = recent.filter(set => set.won).length;
+  const hasSets = profile.wins + profile.losses > 0;
+  const { main, secondary } = characterRoles(profile.characters, profile.pickGames, threshold);
+  return (
+    <View style={styles.sections}>
+      <View style={styles.metrics}>
+        <Metric label="Set win rate" value={percent(profile.wins, profile.wins + profile.losses)} detail={`${profile.wins} W · ${profile.losses} L`} />
+        <Metric label="Game win rate" value={percent(profile.gameWins, profile.gameWins + profile.gameLosses)}
+          detail={count(profile.gameWins + profile.gameLosses, 'known game')} />
+        <Metric label="Played events" value={profile.eventCount} detail={`${profile.topEights} top 8`} />
+      </View>
+      {profile.characters.length > 0 && <Panel title="Character usage"
+        detail={`${count(profile.pickGames, 'recorded pick')} · ${profile.setsWithPicks}/${profile.wins + profile.losses} sets with picks`}>
+        {profile.characters.map(fighter => (
+          <View key={fighter.id} style={styles.fighter}>
+            <View style={styles.spaceBetween}>
+              <FighterArt name={fighter.name} size={36} variant="stock" />
+              <View style={styles.flex}>
+                <Text style={styles.rowTitle}>{fighter.name}</Text>
+                <Text style={styles.small}>{fighter === main ? 'Main · ' : fighter === secondary ? 'Secondary · ' : ''}{count(fighter.picks, 'pick')}</Text>
+              </View>
+              <Text style={styles.number}>{percent(fighter.picks, profile.pickGames)}</Text>
+            </View>
+            <View style={styles.track}><View style={[styles.fill, { width: `${100 * fighter.picks / profile.pickGames}%` }]} /></View>
+          </View>
+        ))}
+      </Panel>}
+      {hasSets && <Panel title="Recent form" detail={`Last ${count(recent.length, 'set')}`}>
+        <View style={styles.wrap} accessibilityLabel={`${formWins} recent wins, ${recent.length - formWins} recent losses`}>
+          {[...recent].reverse().map(set => (
+            <Pressable key={set.id} accessibilityRole="link" onPress={() => openSet(set.id)}
+              accessibilityLabel={`Open set against ${set.opponent}, ${set.won ? 'win' : 'loss'}`}>
+              <Text style={[styles.outcome, set.won ? styles.win : styles.loss]}>{set.won ? 'W' : 'L'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Button label="View set history" onPress={() => switchTab('Sets')} />
+      </Panel>}
+      {profile.events.length > 0 && <Panel title="Latest events">
+        {profile.events.slice(0, 3).map(item => <LatestEvent key={item.id} item={item} openEvent={openEvent} openSet={openSet} />)}
+        <Button label="View event history" onPress={() => switchTab('Events')} />
+      </Panel>}
+    </View>
+  );
+}
+
+function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEvent, openSet, viewerId, viewerMain }: {
+  openSet: (id: string) => void; viewerId?: string; viewerMain?: string;
+  profile: Profile; threshold: number; tab: Tab; switchTab: (tab: Tab) => void; openPlayer: (id: string) => void; openEvent: (id: string) => void;
+}) {
+  const [rival, setRival] = useState('');
+  const [matchupMode, setMatchupMode] = useState<'all' | 'pair'>('all');
+  const [limit, setLimit] = useState(12);
+
+  useEffect(() => {
+    setLimit(12);
+    setRival('');
+  }, [tab, profile]);
+
+  if (tab === 'Overview') return <Overview profile={profile} threshold={threshold} switchTab={switchTab} openEvent={openEvent} openSet={openSet} />;
+
+  if (tab === 'Scout') return <Scout profile={profile} viewerId={viewerId} viewerMain={viewerMain} openSet={openSet} />;
+  if (tab === 'Trends') return <Trends profile={profile} openEvent={openEvent} />;
+
+  if (tab === 'Matchups') {
+    const rows = matchupMode === 'all' ? profile.against : profile.matchups;
+    return (
+      <Panel title="Character matchups" detail={`${count(profile.gamesWithBothPicks, 'game')} with both picks recorded`}>
+        <CategoryTabs options={[{ value: 'all', label: 'Against character' }, { value: 'pair', label: 'Character vs. character' }]}
+          selected={matchupMode} onChange={value => { setMatchupMode(value); setLimit(12); }} label="Matchup view" />
+        {rows.length ? rows.slice(0, limit).map(row => <FighterRow key={row.id} row={row}
+          title={'character' in row ? `${row.character} vs. ${row.name}` : row.name} />) :
+          <Text style={styles.muted}>No character picks for this view in the selected events.</Text>}
+        {rows.length > limit && <Button label="Show more matchups" onPress={() => setLimit(limit + 12)} />}
+      </Panel>
+    );
+  }
+
+  if (tab === 'Rivalries') {
+    return (
+      <Panel title="Head-to-head" detail="Most-played opponents · two or more sets">
+        {profile.rivals.length ? profile.rivals.slice(0, limit).map(item => <RivalRow key={item.id}
+          rival={item} expanded={rival === item.id} toggle={() => setRival(rival === item.id ? '' : item.id)}
+          open={() => openPlayer(item.id)} openSet={openSet} />) :
+          <Text style={styles.muted}>No repeat opponents with indexed profiles in this sample.</Text>}
+        {profile.rivals.length > limit && <Button label="Show more rivalries" onPress={() => setLimit(limit + 12)} />}
+      </Panel>
+    );
+  }
+
+  if (tab === 'Events') {
+    return (
+      <Panel title="Played events" detail={profile.eventCount > profile.events.length ?
+        `Latest ${profile.events.length} of ${count(profile.eventCount, 'event')}` : count(profile.eventCount, 'event')}>
+        {profile.events.length ? profile.events.slice(0, limit).map(item => <EventRow key={item.id} item={item} openEvent={openEvent} showUpsets />) :
+          <Text style={styles.muted}>No events match these filters.</Text>}
+        {profile.events.length > limit && <Button label="Show more events" onPress={() => setLimit(limit + 12)} />}
+      </Panel>
+    );
+  }
+
+  const total = profile.wins + profile.losses;
+  return (
+    <Panel title="Set history" detail={total > profile.sets.length ? `Latest ${profile.sets.length} of ${count(total, 'set')}` : count(total, 'set')}>
+      {profile.sets.length ? profile.sets.slice(0, limit).map(set => <SetRow key={set.id} set={set} openSet={openSet} />) :
+        <Text style={styles.muted}>No played sets match these filters.</Text>}
+      {profile.sets.length > limit && <Button label="Show more sets" onPress={() => setLimit(limit + 12)} />}
+    </Panel>
+  );
+}
+
+function UpcomingProfileEvents({ player, request, venue, revision, openEvent }: {
+  player: Player; request: CachedRequest; venue: Venue; revision: number; openEvent: (id: string) => void;
+}) {
+  const read = useCallback((page: number) => player.accountId && player.slug
+    ? readUpcomingEvents(request, { id: player.accountId, slug: player.slug }, page)
+    : Promise.resolve({ items: [], nextPage: null }), [player.accountId, player.slug, request, revision]);
+  const upcoming = usePages(read);
+  const now = Date.now() / 1000;
+  const rows = upcoming.items.filter(event => event.at >= now && (venue === 'all' || event.online === (venue === 'online')))
+    .sort((a, b) => a.at - b.at);
+  if (!rows.length && !upcoming.nextPage && !upcoming.error) return null;
+  return <Panel title="Upcoming events">
+    {rows.map(item => <EventCard key={item.id} item={item} open={() => openEvent(item.id)} />)}
+    {upcoming.loading && !rows.length && <Text style={styles.small}>Loading upcoming events…</Text>}
+    {!!upcoming.error && <Message title="Could not load upcoming events" detail={upcoming.error} action={upcoming.reload} />}
+    {!!upcoming.nextPage && !upcoming.loading && <Button label="More upcoming events" onPress={() => { void upcoming.more(); }} />}
+  </Panel>;
+}
+
+export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, openCompare, active, threshold, viewerId, scout }: {
+  openSet: (id: string) => void; openCompare: (id: string) => void; viewerId?: string; scout?: boolean;
+  active: boolean; threshold: number; id: string; request: CachedRequest; openPlayer: (id: string) => void; openEvent: (id: string) => void;
+}) {
+  const [events, setEvents] = useState<ImportedEvent[]>([]);
+  const [links, setLinks] = useState<ProfileLink[]>([]);
+  const [player, setPlayer] = useState<Profile['player'] | null>(null);
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [period, setPeriod] = useState<Period>('all');
+  const [venue, setVenue] = useState<Venue>('all');
+  const [tab, setTab] = useState<Tab>(scout ? 'Scout' : 'Overview');
+  const [viewerMain, setViewerMain] = useState<string>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [vodRefresh, setVodRefresh] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setError('');
+    void readProfileLinks(request, id).then(result => { if (current) setLinks(result); }).catch(() => {});
+    readPlayerHistory(request, { id }).then(data => {
+      if (!current) return;
+      setPlayer(data.player);
+      setEvents(data.events);
+      setNextPage(data.nextPage);
+    }).catch(err => {
+      if (current) setError(err.message);
+    }).finally(() => {
+      if (current) { setLoading(false); setRefreshing(false); }
+    });
+    return () => { current = false; };
+  }, [id, request, retry]);
+
+  async function loadOlder() {
+    if (!nextPage || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const data = await readPlayerHistory(request, { id }, nextPage);
+      setEvents(current => mergeEvents(current, data.events));
+      setNextPage(data.nextPage);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read earlier sets.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function refresh() {
+    setVodRefresh(Date.now());
+    if (loading) return;
+    setRefreshing(true);
+    await request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id }, SmashcapesProfileLinks: { id },
+      ...(player?.slug ? { SmashcapesUpcoming: { slug: player.slug } } : {}) });
+    setRetry(n => n + 1);
+  }
+
+  usePageRefresh(Platform.OS === 'web' && active, () => { void refresh(); });
+
+  useEffect(() => {
+    if (!active || tab !== 'Scout' || !viewerId || viewerId === id) return;
+    let current = true;
+    void readPlayerHistory(request, { id: viewerId }).then(data => {
+      if (!current) return;
+      const own = deviceProfile(data.events, buildDirectory(data.events), viewerId, 'all', 'all');
+      setViewerMain(own?.characters[0]?.id);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [active, tab, viewerId, id, request, retry]);
+
+  const directory = useMemo(() => buildDirectory(events), [events]);
+  const profile = useMemo(() => deviceProfile(events, directory, id, period, venue), [events, directory, id, period, venue]);
+  const { main, secondary } = characterRoles(profile?.characters ?? [], profile?.pickGames ?? 0, threshold);
+  const avatarFighter = period === 'all' && venue === 'all' ? main :
+    deviceProfile(events, directory, id, 'all', 'all')?.characters[0];
+  const location = describeLocation(player?.location);
+  const fighters = [main, secondary].flatMap(fighter => fighter ? [fighter] : []);
+  return (
+    <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void refresh(); }} colors={[theme.accent]} tintColor={theme.accent} />}>
+      {!player ? error ? <Message title="Could not load player" detail={error} action={() => setRetry(n => n + 1)} /> :
+        <Message title="Loading Ultimate singles history" loading /> : <>
+        <View style={styles.hero}>
+          <View style={styles.profileIdentity}>
+            <Avatar tag={player.tag} uri={player.avatar} fighter={avatarFighter?.name} large />
+            <View style={styles.flex}>
+              {!!player.prefix && <Text style={styles.small}>{player.prefix}</Text>}
+              <Text accessibilityRole="header" style={styles.profileTitle}>{player.tag}</Text>
+              {!!player.name && <Text style={styles.muted}>{player.name}</Text>}
+              {!!location.label && <Text style={styles.small}>{[location.flag, location.label].filter(Boolean).join(' ')}</Text>}
+              {!!fighters.length && <View style={styles.wrap}>
+                {fighters.map((fighter, index) => <View key={fighter.id} style={styles.wrap}
+                  accessibilityLabel={`${index ? 'Secondary' : 'Main'} ${fighter.name}`}>
+                  <FighterArt name={fighter.name} size={28} variant="stock" framed={false} />
+                </View>)}
+              </View>}
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+            <View style={[styles.flex, { gap: 8 }]}>
+              <View style={styles.wrap}>
+                <SaveButton item={{ id, title: player.tag, detail: player.prefix, image: player.avatar, kind: 'player' }} />
+                <Button label="Compare" onPress={() => openCompare(id)} />
+              </View>
+              <View style={styles.wrap}>
+                <Dropdown options={periods} selected={period} onChange={setPeriod} label="Date range" />
+                <Dropdown options={venues} selected={venue} onChange={setVenue} label="Event format" />
+              </View>
+              {nextPage && <View style={styles.sourceActions}>
+                <Text style={styles.small}>Stats cover the history loaded so far.</Text>
+                <Button label={loading ? 'Loading history…' : 'Load older sets'} disabled={loading} onPress={() => { void loadOlder(); }} />
+              </View>}
+            </View>
+          {(!!player.slug || !!links.length) && <View style={{ width: 104, flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 4 }}>
+            {links.map(link => <Pressable key={link.label} accessibilityRole={link.url ? "link" : "button"}
+              accessibilityLabel={[link.label, link.handle].filter(Boolean).join(", ")} style={iconStyle}
+              onPress={() => {
+                if (link.url) void Linking.openURL(link.url).catch(console.warn);
+                else if (Platform.OS === 'web') window.alert(link.handle);
+                else Alert.alert(link.label, link.handle);
+              }}>
+              {connectionIcons[link.icon] ? <Image source={connectionIcons[link.icon]} accessible={false} resizeMode="contain" style={iconArt} /> :
+                <Text style={{ color: '#141722', fontWeight: '800' }}>{link.label[0]}</Text>}
+            </Pressable>)}
+            {!!player.slug && <Pressable accessibilityRole="link" accessibilityLabel="Open start.gg profile"
+              style={iconStyle} onPress={() => startgg(player.slug)}>
+              <Image source={startggIcon} accessible={false} resizeMode="contain" style={iconArt} />
+            </Pressable>}
+          </View>}
+          </View>
+          {!!error && <Text style={styles.lossText}>{error}</Text>}
+        </View>
+        <CategoryTabs options={categories} selected={tab} onChange={setTab} label="Profile categories" />
+        {tab === 'Events' && !!player.accountId && <UpcomingProfileEvents player={player} request={request} venue={venue}
+          revision={retry} openEvent={openEvent} />}
+        {tab === 'VODs' ? <ProfileVods playerId={id} playerTag={player.tag} events={events} period={period} venue={venue} active={active} refreshSince={vodRefresh} openSet={openSet} />
+          : profile ? <ProfileContent profile={profile} threshold={threshold} tab={tab} switchTab={setTab} openPlayer={openPlayer}
+          openEvent={openEvent} openSet={openSet} viewerId={viewerId} viewerMain={viewerMain} /> :
+          tab !== 'Events' && <Message title="No completed Ultimate singles sets in the loaded history" />}
+      </>}
+    </ScrollView>
+  );
+}
