@@ -8,6 +8,7 @@ import { usePageRefresh } from './page-refresh';
 import { periods, venues } from './profile-filters';
 import type { CachedRequest } from './query-cache';
 import { useSavedPlayers } from './saved';
+import { FighterLink } from './fighter-screens';
 import { Avatar, Button, Dropdown, FighterArt, Message, Panel, count, percent, record, showDate, styles, theme } from './ui';
 
 export function SetRow({ set, openSet }: { set: SetResult; openSet: (id: string) => void }) {
@@ -22,8 +23,8 @@ export function SetRow({ set, openSet }: { set: SetResult; openSet: (id: string)
   </Pressable>;
 }
 
-export function Scout({ profile, viewerId, viewerMain, openSet }: {
-  profile: Profile; viewerId?: string; viewerMain?: string; openSet: (id: string) => void;
+export function Scout({ profile, viewerId, viewerMain, openSet, openFighter }: {
+  profile: Profile; viewerId?: string; viewerMain?: string; openSet: (id: string) => void; openFighter: (id: string) => void;
 }) {
   const ownProfile = viewerId === profile.player.id;
   const versusYou = ownProfile ? undefined : profile.opponents.find(row => row.id === viewerId);
@@ -39,14 +40,14 @@ export function Scout({ profile, viewerId, viewerMain, openSet }: {
         <Text style={styles.number}>{record(versusYou)}</Text>
       </View>}
       {!!versusMain && <View style={styles.spaceBetween}>
-        <FighterArt name={versusMain.name} size={30} framed={false} />
+        <FighterLink name={versusMain.name} openFighter={openFighter} />
         <Text style={[styles.text, styles.flex]}>vs. {versusMain.name} · {count(versusMain.wins + versusMain.losses, 'recorded game')}</Text>
         <Text style={styles.number}>{record(versusMain)}</Text>
       </View>}
     </Panel>}
     {!!picks && <Panel title="Recent characters" detail={`${count(picks, 'pick')} in the last ${count(recent.length, 'set')}`}>
       {profile.recentCharacters.map(fighter => <View key={fighter.name} style={styles.spaceBetween}>
-        <FighterArt name={fighter.name} size={30} framed={false} />
+        <FighterLink name={fighter.name} openFighter={openFighter} />
         <Text style={[styles.text, styles.flex]}>{fighter.name}</Text>
         <Text style={styles.small}>{count(fighter.picks, 'pick')}</Text>
         <Text style={styles.rate}>{percent(fighter.picks, picks)}</Text>

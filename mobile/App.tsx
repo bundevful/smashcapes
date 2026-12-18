@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  Animated, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar,
+  StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import appConfig from '../app.json';
 import { beginConnection, createAccountRequest, hasOAuthGateway, pollConnection } from './account';
 import { persistCredentials, restoreCredentials } from './credentials';
 import type { Credentials } from './credentials';
@@ -11,6 +13,11 @@ import { ProfileScreen } from './profile-screen';
 import { CompareScreen } from './profile-insights';
 import { SavedProvider, SavedScreen } from './saved';
 import { SetScreen } from './set-screen';
+import { FightersScreen, FighterScreen, FighterTierScreen, TierListsScreen } from './fighter-screens';
+import { useFighterCatalog } from './fighter-catalog-cache';
+import type { PublicationType } from './fighter-catalog';
+import { useNavigationDrawer } from './use-navigation-drawer';
+import { fighterId } from './fighters';
 import { Avatar, Button, Dropdown, Message, Panel, styles, theme } from './ui';
 import { readAccount } from '../shared/account-data.mjs';
 import type { Account } from '../shared/account-data.mjs';
@@ -20,8 +27,9 @@ import { readCacheFile, writeCacheFile } from './cache-storage';
 import { defaultSecondaryThreshold } from '../shared/character-roles.mjs';
 
 type Link = { account: Account; request: CachedRequest };
-type Tab = 'profile' | 'events' | 'saved';
-type Destination = { type: 'player' | 'scout' | 'event' | 'bracket' | 'set' | 'compare'; id: string; pool?: string };
+type Section = 'profile' | 'events' | 'fighters' | 'tier-lists' | 'saved';
+type Destination = { type: 'player' | 'scout' | 'event' | 'bracket' | 'set' | 'compare' | 'fighter' |
+  'tier-list' | 'fighter-publications' | 'matchup-chart' | 'publication'; id: string; pool?: string };
 
 const thresholds = ['5', '10', '15', '20', '25'].map(value => ({ value, label: `${value}%` }));
 const appIcon = require('./assets/brand/icon.png');
@@ -117,36 +125,69 @@ function Welcome({ accept, loading, error, retry, discard }: {
   );
 }
 
-function BottomTabs({ selected, change }: { selected: Tab; change: (tab: Tab) => void }) {
-  const items: { id: Tab; title: string }[] = [{ id: 'profile', title: 'My profile' }, { id: 'events', title: 'My events' }, { id: 'saved', title: 'Saved' }];
+function NavigationDrawer({ drawer, selected, change }: {
+  drawer: ReturnType<typeof useNavigationDrawer>; selected: Section; change: (section: Section) => void;
+}) {
+  const { width, progress, visible, close } = drawer;
+  const items: { id: Section; title: string }[] = [
+    { id: 'profile', title: 'My profile' }, { id: 'events', title: 'My events' },
+    { id: 'fighters', title: 'Fighters' }, { id: 'tier-lists', title: 'Tier Lists' }, { id: 'saved', title: 'Saved' },
+  ];
   return (
-    <View accessibilityRole="tablist" style={local.bottom}>
-      {items.map(item => {
-        const active = item.id === selected;
-        const color = active ? theme.accent : theme.muted;
-        return <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: active }}
-          onPress={() => change(item.id)} style={({ pressed }) => [local.bottomTab, active && local.activeBottom, pressed && styles.pressed]}>
-          {item.id === 'profile' ? <View style={local.tabGlyph}>
-            <View style={[local.profileHead, { borderColor: color }]} />
-            <View style={[local.profileBody, { borderColor: color }]} />
-          </View> : item.id === 'saved' ? <Text accessible={false} style={{ color, fontSize: 19, lineHeight: 20 }}>★</Text> : <View style={[local.calendar, { borderColor: color }]}>
-            <View style={[local.calendarLine, { backgroundColor: color }]} />
-          </View>}
-          <Text style={[local.tabText, { color }]}>{item.title}</Text>
-        </Pressable>;
-      })}
+    <View style={[StyleSheet.absoluteFill, local.drawerOverlay]} pointerEvents={visible ? 'auto' : 'none'}
+      accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, local.drawerBackdrop, { opacity: progress }]} />
+      <Pressable accessible={false} focusable={false} onPress={() => close()} style={StyleSheet.absoluteFill} />
+      <Animated.View testID="navigation-drawer" accessibilityViewIsModal aria-hidden={!visible}
+        style={[local.drawer, { width,
+          transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }]}>
+        <View style={local.drawerHeader}>
+          <Text accessibilityRole="header" style={styles.rowTitle}>Menu</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close navigation" focusable={visible} onPress={() => close()}
+            style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
+            <Text accessible={false} style={local.closeGlyph}>×</Text>
+          </Pressable>
+        </View>
+        <ScrollView contentContainerStyle={local.drawerItems}>
+          {items.map(item => {
+            const active = item.id === selected;
+            const color = active ? theme.accent : theme.muted;
+            return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: active }}
+              focusable={visible} onPress={() => close(() => change(item.id))} style={({ pressed }) => [local.drawerItem, active && local.activeDrawerItem, pressed && styles.pressed]}>
+              {item.id === 'profile' ? <View style={local.tabGlyph}>
+                <View style={[local.profileHead, { borderColor: color }]} />
+                <View style={[local.profileBody, { borderColor: color }]} />
+              </View> : item.id === 'saved' ? <Text accessible={false} style={{ color, fontSize: 19, lineHeight: 20 }}>★</Text> :
+                item.id === 'fighters' ? <View accessible={false} style={local.fighterGlyph}>
+                  {[0, 1, 2, 3].map(square => <View key={square} style={[local.fighterSquare, { borderColor: color }]} />)}
+                </View> : item.id === 'tier-lists' ? <View accessible={false} style={local.tabGlyph}>
+                  {[16, 13, 10].map(width => <View key={width} style={[local.tierLine, { width, backgroundColor: color }]} />)}
+                </View> : <View style={[local.calendar, { borderColor: color }]}>
+                <View style={[local.calendarLine, { backgroundColor: color }]} />
+              </View>}
+              <Text style={[local.drawerLabel, { color }]}>{item.title}</Text>
+            </Pressable>;
+          })}
+        </ScrollView>
+        <Text style={[styles.small, local.drawerVersion]}>v{appConfig.expo.version}</Text>
+      </Animated.View>
     </View>
   );
 }
 
 function Workspace({ link, disconnect }: { link: Link; disconnect: () => void }) {
-  const [tab, setTab] = useState<Tab>('profile');
+  const insets = useSafeAreaInsets();
+  const [section, setSection] = useState<Section>('profile');
   const [stack, setStack] = useState<Destination[]>([]);
   const [menu, setMenu] = useState(false);
   const [settings, setSettings] = useState(false);
   const [threshold, setThreshold] = useState(defaultSecondaryThreshold);
   const refresh = useRef<(() => void) | null>(null);
   const preferenceWrites = useRef(Promise.resolve());
+  const navigate = useCallback((next: Section) => {
+    setSection(next);
+    setStack([]);
+  }, []);
   useEffect(() => {
     let current = true;
     void readCacheFile('preferences').then(saved => {
@@ -161,10 +202,14 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   }
 
   const current = stack.at(-1);
+  const catalog = useFighterCatalog(section === 'tier-lists' || current?.type === 'fighter' ||
+    current?.type === 'tier-list' || current?.type === 'fighter-publications' || current?.type === 'matchup-chart' || current?.type === 'publication');
   const viewingBracket = current?.type === 'bracket';
+  const drawer = useNavigationDrawer(!viewingBracket, insets.top);
   const back = () => setStack(previous => previous.slice(0, -1));
   const push = (type: Destination['type'], id: string, pool?: string) => {
-    if (!/^\d{1,18}$/.test(id)) return;
+    if (type === 'fighter' || type === 'fighter-publications' ? fighterId(id) !== id :
+      type === 'tier-list' || type === 'matchup-chart' || type === 'publication' ? !/^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) : !/^\d{1,18}$/.test(id)) return;
     setStack(items => items.at(-1)?.type === type && items.at(-1)?.id === id && items.at(-1)?.pool === pool ? items : [...items, { type, id, pool }]);
   };
   const openPlayer = (id: string) => push('player', id);
@@ -173,11 +218,16 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   const openSet = (id: string) => push('set', id);
   const openScout = (id: string) => push('scout', id);
   const openCompare = (id: string) => push('compare', id);
+  const openFighter = (id: string) => push('fighter', id);
+  const openFighterPublications = (id: string) => push('fighter-publications', id);
+  const openPublication = (type: PublicationType, id: string) =>
+    push(type === 'tier-list' || type === 'matchup-chart' ? type : 'publication', id);
   const viewer = link.account.player;
 
   function profile(id: string, active: boolean, scout = false) {
     return <ProfileScreen active={active} threshold={threshold} key={id} id={id} request={link.request}
-      viewerId={viewer?.id} scout={scout} openPlayer={openPlayer} openEvent={openEvent} openSet={openSet} openCompare={openCompare} />;
+      viewerId={viewer?.id} scout={scout} openPlayer={openPlayer} openEvent={openEvent} openSet={openSet} openCompare={openCompare}
+      openFighter={openFighter} />;
   }
 
   function screen(item: Destination, active: boolean) {
@@ -188,82 +238,107 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
       case 'bracket': return <BracketViewer {...route} initialPool={item.pool} openPlayer={openPlayer} openSet={openSet} />;
       case 'set': return <SetScreen {...route} openPlayer={openPlayer} openEvent={openEvent} />;
       case 'compare': return <CompareScreen {...route} viewer={viewer} openEvent={openEvent} openSet={openSet} />;
+      case 'fighter': return <FighterScreen {...route} catalog={catalog} viewerId={viewer?.id}
+        openFighter={openFighter} openPublication={openPublication} openFighterPublications={openFighterPublications} openPlayer={openPlayer} openEvent={openEvent} />;
+      case 'tier-list':
+      case 'matchup-chart':
+      case 'publication': return <FighterTierScreen {...route} catalog={catalog} openFighter={openFighter} type={item.type} />;
+      case 'fighter-publications': return <TierListsScreen active={active} catalog={catalog} initialFighter={item.id} openPublication={openPublication} />;
       case 'player':
       case 'scout': return profile(item.id, active, item.type === 'scout');
     }
   }
   useEffect(() => {
-    if (!current || Platform.OS !== 'android') return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (drawer.visible) { drawer.close(); return true; }
+      if (current) { back(); return true; }
+      return false;
+    });
     return () => subscription.remove();
-  }, [current]);
+  }, [current, drawer.visible, drawer.close]);
 
   return (
     <PageRefresh.Provider value={refresh}>
-      <View style={[styles.header, viewingBracket && { minHeight: 46, paddingHorizontal: 10 }]}>
-        {viewingBracket ? <Text accessibilityRole="header" style={styles.rowTitle}>Bracket</Text> : <View style={styles.brand}>
-          <Image accessible={false} source={appIcon} style={local.toolbarIcon} />
-          <Text style={styles.brandName}>Smash<Text style={styles.accent}>capes</Text></Text>
-        </View>}
-        <View style={local.headerActions}>
-          {current && <Button label="‹ Back" onPress={back} />}
-          <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)}
-            style={({ pressed }) => [local.more, pressed && styles.pressed]}>
-            {[0, 1, 2].map(dot => <View key={dot} style={local.dot} />)}
-          </Pressable>
-        </View>
-      </View>
-      <View style={styles.flex}>
-        <View style={current ? local.hidden : styles.flex}>
-          {tab === 'events' ? <MyEvents active={!current} account={link.account} request={link.request} openEvent={openEvent} /> :
-            tab === 'saved' ? <SavedScreen openPlayer={openPlayer} openEvent={openEvent} /> :
-              viewer ? profile(viewer.id, !current) :
-                <Message title="Account connected" detail="This start.gg account has no linked player profile yet." />}
-        </View>
-        {stack.map((item, index) => (
-          <View key={`${index}-${item.type}-${item.id}-${item.pool ?? ''}`} style={index === stack.length - 1 ? styles.flex : local.hidden}>
-            {screen(item, index === stack.length - 1)}
+      <View style={styles.flex} {...drawer.panHandlers}>
+        <View style={styles.flex} accessibilityElementsHidden={drawer.visible}
+          importantForAccessibility={drawer.visible ? 'no-hide-descendants' : 'auto'} aria-hidden={drawer.visible}>
+          <View style={[local.header, viewingBracket && local.bracketHeader]}>
+            <View style={local.headerActions}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Open navigation" accessibilityState={{ expanded: drawer.visible }}
+                onPressIn={drawer.open} onPress={drawer.open} style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
+                {[0, 1, 2].map(line => <View key={line} style={local.menuLine} />)}
+              </Pressable>
+            </View>
+            <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
+              style={[styles.brandName, local.headerTitle]}>Smash<Text style={styles.accent}>capes</Text></Text>
+            <View style={[local.headerActions, local.rightActions]}>
+              {current && <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={back}
+                style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
+                <View style={local.backGlyph} />
+              </Pressable>}
+              <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)}
+                style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
+                {[0, 1, 2].map(dot => <View key={dot} style={local.dot} />)}
+              </Pressable>
+            </View>
           </View>
-        ))}
-      </View>
-      {!viewingBracket && <BottomTabs selected={tab} change={next => { setTab(next); setStack([]); }} />}
-      <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>
-        <View style={local.overlay}>
-          <Pressable accessibilityLabel="Close menu" onPress={() => setMenu(false)} style={StyleSheet.absoluteFill} />
-          <View style={local.menu}>
-            {!!refresh.current && <Pressable accessibilityRole="button" style={local.menuItem}
-              onPress={() => { setMenu(false); refresh.current?.(); }}>
-              <Text style={styles.rowTitle}>Refresh</Text>
-            </Pressable>}
-            <Pressable accessibilityRole="button" style={local.menuItem} onPress={() => { setMenu(false); setSettings(true); }}>
-              <Text style={styles.rowTitle}>Settings</Text>
-            </Pressable>
+          <View style={styles.flex}>
+            <View style={current ? local.hidden : styles.flex}>
+              {section === 'events' ? <MyEvents active={!current} account={link.account} request={link.request} openEvent={openEvent} /> :
+                section === 'saved' ? <SavedScreen open={push} /> :
+                  section === 'fighters' ? <FightersScreen openFighter={openFighter} /> :
+                    section === 'tier-lists' ? <TierListsScreen active={!current} catalog={catalog} openPublication={openPublication} /> :
+                  viewer ? profile(viewer.id, !current) :
+                    <Message title="Account connected" detail="This start.gg account has no linked player profile yet." />}
+            </View>
+            {stack.map((item, index) => (
+              <View key={`${index}-${item.type}-${item.id}-${item.pool ?? ''}`} style={index === stack.length - 1 ? styles.flex : local.hidden}>
+                {screen(item, index === stack.length - 1)}
+              </View>
+            ))}
           </View>
         </View>
-      </Modal>
-      <Modal visible={settings} transparent animationType="fade" onRequestClose={() => setSettings(false)}>
-        <View style={local.settingsOverlay}>
-          <View style={local.settings}>
-            <Panel title="Settings">
-              <View style={styles.profileIdentity}>
-                <Avatar tag={link.account.player?.tag || link.account.name} uri={link.account.player?.avatar} />
-                <View style={styles.flex}>
-                  <Text style={styles.rowTitle}>{link.account.player?.tag || link.account.name || 'start.gg account'}</Text>
-                  <Text style={styles.small}>Connected to start.gg</Text>
+        <NavigationDrawer drawer={drawer} selected={section} change={navigate} />
+        <Modal visible={menu} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent
+          onRequestClose={() => setMenu(false)}>
+          <View style={[local.overlay, { paddingTop: insets.top + (viewingBracket ? 46 : 54), paddingRight: insets.right + 6 }]}>
+            <Pressable accessibilityLabel="Close menu" onPress={() => setMenu(false)} style={StyleSheet.absoluteFill} />
+            <View style={local.menu}>
+              {!!refresh.current && <Pressable accessibilityRole="button" style={local.menuItem}
+                onPress={() => { setMenu(false); refresh.current?.(); }}>
+                <Text style={styles.rowTitle}>Refresh</Text>
+              </Pressable>}
+              <Pressable accessibilityRole="button" style={local.menuItem} onPress={() => { setMenu(false); setSettings(true); }}>
+                <Text style={styles.rowTitle}>Settings</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+        <Modal visible={settings} transparent animationType="fade" onRequestClose={() => setSettings(false)}>
+          <View style={local.settingsOverlay}>
+            <View style={local.settings}>
+              <Panel title="Settings">
+                <View style={styles.profileIdentity}>
+                  <Avatar tag={link.account.player?.tag || link.account.name} uri={link.account.player?.avatar} />
+                  <View style={styles.flex}>
+                    <Text style={styles.rowTitle}>{link.account.player?.tag || link.account.name || 'start.gg account'}</Text>
+                    <Text style={styles.small}>Connected to start.gg</Text>
+                  </View>
                 </View>
-              </View>
-              <View style={styles.spaceBetween}>
-                <Text style={[styles.muted, styles.flex]}>Minimum pick share for a secondary</Text>
-                <Dropdown options={thresholds} selected={String(threshold)} onChange={changeThreshold} label="Secondary threshold" />
-              </View>
-              <View style={styles.wrap}>
-                <Button label="Done" onPress={() => setSettings(false)} />
-                <Button label="Disconnect" onPress={() => { setSettings(false); disconnect(); }} />
-              </View>
-            </Panel>
+                <View style={styles.spaceBetween}>
+                  <Text style={[styles.muted, styles.flex]}>Minimum pick share for a secondary</Text>
+                  <Dropdown options={thresholds} selected={String(threshold)} onChange={changeThreshold} label="Secondary threshold" />
+                </View>
+                <View style={styles.wrap}>
+                  <Button label="Done" onPress={() => setSettings(false)} />
+                  <Button label="Disconnect" onPress={() => { setSettings(false); disconnect(); }} />
+                </View>
+              </Panel>
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      </View>
     </PageRefresh.Provider>
   );
 }
@@ -337,21 +412,39 @@ const local = StyleSheet.create({
     borderWidth: 1, borderColor: theme.border, borderRadius: 10,
   },
   welcomeIcon: { width: 85, height: 85 },
-  toolbarIcon: { width: 33, height: 33 },
-  bottom: { minHeight: 62, flexDirection: 'row', borderTopWidth: 1, borderTopColor: theme.border, backgroundColor: theme.window },
-  bottomTab: { flex: 1, paddingVertical: 7, gap: 4, justifyContent: 'center', alignItems: 'center', borderTopWidth: 2, borderTopColor: 'transparent' },
-  activeBottom: { borderTopColor: theme.accent, backgroundColor: theme.button },
-  tabText: { fontSize: 12, fontWeight: '600' },
+  drawerOverlay: { alignItems: 'flex-start', zIndex: 10, overflow: 'hidden' },
+  drawerBackdrop: { backgroundColor: '#10132099' },
+  drawer: { flex: 1, backgroundColor: theme.window, borderRightWidth: 1, borderColor: theme.border },
+  drawerHeader: { flexDirection: 'row', minHeight: 54, paddingLeft: 20, paddingRight: 8, alignItems: 'center',
+    justifyContent: 'space-between', borderBottomWidth: 1, borderColor: theme.border },
+  drawerItems: { padding: 10, gap: 4 },
+  drawerVersion: { paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderColor: theme.border },
+  drawerItem: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10,
+    borderLeftWidth: 3, borderLeftColor: 'transparent', borderRadius: 5 },
+  activeDrawerItem: { borderLeftColor: theme.accent, backgroundColor: theme.button },
+  drawerLabel: { fontSize: 16, fontWeight: '600' },
+  closeGlyph: { color: theme.text, fontSize: 25, lineHeight: 28 },
   tabGlyph: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  fighterGlyph: { width: 20, height: 20, flexDirection: 'row', flexWrap: 'wrap', gap: 2, padding: 2 },
+  fighterSquare: { width: 7, height: 7, borderWidth: 1, borderRadius: 2 },
+  tierLine: { height: 2, borderRadius: 1, alignSelf: 'flex-start', marginLeft: 2 },
   profileHead: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
   profileBody: { width: 15, height: 7, borderRadius: 4, borderWidth: 1.5 },
   calendar: { width: 17, height: 16, marginVertical: 2, borderWidth: 1.5, borderRadius: 3, paddingTop: 3 },
   calendarLine: { height: 1.5 },
   hidden: { display: 'none' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  more: { width: 42, height: 44, justifyContent: 'center', alignItems: 'center', gap: 3, borderRadius: 5 },
+  header: { minHeight: 54, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center',
+    backgroundColor: theme.window, borderBottomWidth: 1, borderColor: theme.border },
+  bracketHeader: { minHeight: 46 },
+  headerActions: { width: 88, flexDirection: 'row', alignItems: 'center' },
+  rightActions: { justifyContent: 'flex-end' },
+  headerTitle: { flex: 1, textAlign: 'center' },
+  headerButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', gap: 4, borderRadius: 5 },
+  menuLine: { width: 18, height: 2, borderRadius: 1, backgroundColor: theme.text },
+  backGlyph: { width: 10, height: 10, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: theme.text,
+    transform: [{ rotate: '45deg' }] },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: theme.text },
-  overlay: { flex: 1, backgroundColor: '#10132044', alignItems: 'flex-end', paddingTop: 64, paddingRight: 12 },
+  overlay: { flex: 1, backgroundColor: '#10132044', alignItems: 'flex-end' },
   menu: { backgroundColor: theme.window, borderWidth: 1, borderColor: theme.border, borderRadius: 7, minWidth: 180 },
   menuItem: { padding: 14, minHeight: 48 },
   settingsOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#10132099', padding: 20 },

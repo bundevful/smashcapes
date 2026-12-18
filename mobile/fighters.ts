@@ -106,8 +106,11 @@ const aliases: Record<string, string> = {
   game_and_watch: 'mr_game_and_watch',
   kazuya: 'kazuya_mishima',
   koopa_jr: 'bowser_jr',
+  megaman: 'mega_man',
   mii_fighter: 'mii_brawler',
+  mii_sword_fighter: 'mii_swordfighter',
   mii_swordsman: 'mii_swordfighter',
+  minmin: 'min_min',
   mr_game_watch: 'mr_game_and_watch',
   olimar_and_alph: 'olimar',
   pacman: 'pac_man',
@@ -119,13 +122,102 @@ const aliases: Record<string, string> = {
   rosalina_luma: 'rosalina_and_luma',
   simon_belmont: 'simon',
   terry: 'terry_bogard',
+  zss: 'zero_suit_samus',
 };
+
+const fighterGroups: Record<string, string[]> = {
+  aegis: ['pyra', 'mythra'],
+  pokemon_trainer: ['squirtle', 'ivysaur', 'charizard'],
+  peach_daisy: ['peach', 'daisy'],
+  samus_dark_samus: ['samus', 'dark_samus'],
+  pit_dark_pit: ['pit', 'dark_pit'],
+  simon_richter: ['simon', 'richter'],
+};
+
+const displayNames: Record<string, string> = {
+  banjo_and_kazooie: 'Banjo & Kazooie',
+  bowser_jr: 'Bowser Jr.',
+  dr_mario: 'Dr. Mario',
+  kazuya_mishima: 'Kazuya',
+  king_k_rool: 'King K. Rool',
+  mr_game_and_watch: 'Mr. Game & Watch',
+  pac_man: 'Pac-Man',
+  pokemon_trainer: 'Pokémon Trainer',
+  rob: 'R.O.B.',
+  rosalina_and_luma: 'Rosalina & Luma',
+  terry_bogard: 'Terry',
+  wii_fit_trainer: 'Wii Fit Trainer',
+};
+
+const frameDataSlugs: Record<string, string> = {
+  charizard: 'pt_charizard',
+  ivysaur: 'pt_ivysaur',
+  kazuya_mishima: 'kazuya',
+  min_min: 'minmin',
+  sora: 'sora.php',
+  squirtle: 'pt_squirtle',
+  terry_bogard: 'terry',
+};
+
+export function normalizeFighterName(name: string) {
+  return name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[.’']/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
+export function fighterId(name: string): string | undefined {
+  const key = normalizeFighterName(name);
+  const artId = aliases[key] ?? key;
+  if (artId === 'pyra_and_mythra') return 'aegis';
+  if (Object.hasOwn(roster, artId) || Object.hasOwn(fighterGroups, artId)) return artId;
+  return undefined;
+}
+
+export function fighterName(id: string): string {
+  if (Object.hasOwn(displayNames, id)) return displayNames[id];
+  if (Object.hasOwn(fighterGroups, id)) return fighterGroups[id].map(fighterName).join(' / ');
+  return id.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+}
+
+export function fighterMembers(id: string): string[] {
+  return Object.hasOwn(fighterGroups, id) ? fighterGroups[id] : [id];
+}
+
+export function frameDataUrl(id: string) {
+  return `https://ultimateframedata.com/${frameDataSlugs[id] ?? id}`;
+}
+
+// Nintendo's numbered roster, with combined pages alongside their individual fighters.
+const fighterNumbers: Record<string, string> = {
+  mario: '01', donkey_kong: '02', link: '03', samus: '04', dark_samus: '04ᵋ',
+  yoshi: '05', kirby: '06', fox: '07', pikachu: '08', luigi: '09', ness: '10',
+  captain_falcon: '11', jigglypuff: '12', peach: '13', daisy: '13ᵋ', bowser: '14',
+  ice_climbers: '15', sheik: '16', zelda: '17', dr_mario: '18', pichu: '19', falco: '20',
+  marth: '21', lucina: '21ᵋ', young_link: '22', ganondorf: '23', mewtwo: '24',
+  roy: '25', chrom: '25ᵋ', mr_game_and_watch: '26', meta_knight: '27', pit: '28', dark_pit: '28ᵋ',
+  zero_suit_samus: '29', wario: '30', snake: '31', ike: '32',
+  pokemon_trainer: '33–35', squirtle: '33', ivysaur: '34', charizard: '35',
+  diddy_kong: '36', lucas: '37', sonic: '38', king_dedede: '39', olimar: '40',
+  lucario: '41', rob: '42', toon_link: '43', wolf: '44', villager: '45', mega_man: '46',
+  wii_fit_trainer: '47', rosalina_and_luma: '48', little_mac: '49', greninja: '50',
+  mii_brawler: '51', mii_swordfighter: '52', mii_gunner: '53',
+  palutena: '54', pac_man: '55', robin: '56', shulk: '57', bowser_jr: '58', duck_hunt: '59',
+  ryu: '60', ken: '60ᵋ', cloud: '61', corrin: '62', bayonetta: '63', inkling: '64', ridley: '65',
+  simon: '66', richter: '66ᵋ', king_k_rool: '67', isabelle: '68', incineroar: '69',
+  piranha_plant: '70', joker: '71', hero: '72', banjo_and_kazooie: '73', terry_bogard: '74',
+  byleth: '75', min_min: '76', steve: '77', sephiroth: '78',
+  aegis: '79–80', pyra: '79', mythra: '80', kazuya_mishima: '81', sora: '82',
+};
+
+export const fighterRoster = Object.keys(fighterNumbers);
+
+export function fighterNumber(id: string): string {
+  return fighterNumbers[id] ?? fighterMembers(id).map(member => fighterNumbers[member]).filter(Boolean).join(' / ');
+}
 
 export function fighterArtwork(name: string, variant: 'portrait' | 'stock'): ImageSourcePropType | undefined {
   if (/^random(?: character)?$/i.test(name.trim())) {
     return require('./assets/roster/random-stock.png') as ImageSourcePropType;
   }
-  const key = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/&/g, ' and ').replace(/[.’']/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const key = normalizeFighterName(name);
   return roster[aliases[key] ?? key]?.[variant];
 }

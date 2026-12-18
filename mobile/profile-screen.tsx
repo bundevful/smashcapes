@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import type { EventResult, FighterRecord, Period, Player, Profile, ProfileLink, Rival, Venue } from './api';
-import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, RemoteArt, count, percent, record, showDate, startgg, styles, theme } from './ui';
+import { Avatar, Button, Dropdown, Message, Panel, CategoryTabs, RemoteArt, count, percent, record, showDate, startgg, styles, theme } from './ui';
+import { FighterLink } from './fighter-screens';
 import { buildDirectory, deviceProfile, mergeEvents } from '../shared/device-index.mjs';
 import { readPlayerHistory, readProfileLinks } from '../shared/player-history.mjs';
 import type { ImportedEvent } from '../shared/startgg.mjs';
@@ -45,11 +46,11 @@ function Metric({ value, label, detail }: { value: string | number; label: strin
   );
 }
 
-function EventRow({ item, openEvent, showUpsets = false }: {
-  item: EventResult; openEvent: (id: string) => void; showUpsets?: boolean;
+function EventRow({ item, openEvent }: {
+  item: EventResult; openEvent: (id: string) => void;
 }) {
-  const upsetWins = showUpsets ? item.upsets.filter(set => set.won).length : 0;
-  const upsetLosses = showUpsets ? item.upsets.length - upsetWins : 0;
+  const upsetWins = item.upsets.filter(set => set.won).length;
+  const upsetLosses = item.upsets.length - upsetWins;
   return (
     <Pressable accessibilityRole="link" onPress={() => openEvent(item.id)}
       style={({ pressed }) => [styles.dataRow, pressed && styles.pressed]}>
@@ -88,8 +89,8 @@ function LatestEvent({ item, openEvent, openSet }: {
       accessibilityLabel={`${set.won ? 'Upset win over' : 'Upset loss to'} ${set.opponent}, view set`}
       style={({ pressed }) => [styles.dataRow, { paddingHorizontal: 8, marginLeft: 12 }, pressed && styles.pressed]}>
       <View style={styles.flex}>
-        <Text style={set.won ? [styles.text, styles.accent] : styles.lossText}>
-          {set.won ? 'Upset win over' : 'Upset loss to'} {set.opponent}
+        <Text style={styles.rowTitle}>
+          <Text style={{ color: set.won ? theme.positive : theme.loss }}>{set.won ? '↑' : '↓'}</Text> {set.opponent}
         </Text>
         <Text style={styles.small}>
           {[`Seed #${set.playerSeed} vs. #${set.opponentSeed}`, set.round].filter(Boolean).join(' · ')}
@@ -103,11 +104,11 @@ function LatestEvent({ item, openEvent, openSet }: {
   </View>;
 }
 
-function FighterRow({ row, title }: { row: FighterRecord; title?: string }) {
+function FighterRow({ row, title, openFighter }: { row: FighterRecord; title?: string; openFighter: (id: string) => void }) {
   const total = row.wins + row.losses;
   return (
     <View style={styles.dataRow}>
-      <FighterArt name={row.name} size={34} />
+      <FighterLink name={row.name} size={34} openFighter={openFighter} />
       <View style={styles.flex}>
         <Text style={styles.rowTitle}>{title ?? row.name}</Text>
         <Text style={styles.small}>{count(total, 'game')}</Text>
@@ -141,9 +142,9 @@ function RivalRow({ rival, expanded, toggle, open, openSet }: {
   );
 }
 
-function Overview({ profile, threshold, switchTab, openEvent, openSet }: {
+function Overview({ profile, threshold, switchTab, openEvent, openSet, openFighter }: {
   profile: Profile; threshold: number; switchTab: (tab: Tab) => void;
-  openEvent: (id: string) => void; openSet: (id: string) => void;
+  openEvent: (id: string) => void; openSet: (id: string) => void; openFighter: (id: string) => void;
 }) {
   const recent = profile.sets.slice(0, 10);
   const formWins = recent.filter(set => set.won).length;
@@ -162,7 +163,7 @@ function Overview({ profile, threshold, switchTab, openEvent, openSet }: {
         {profile.characters.map(fighter => (
           <View key={fighter.id} style={styles.fighter}>
             <View style={styles.spaceBetween}>
-              <FighterArt name={fighter.name} size={36} variant="stock" />
+              <FighterLink name={fighter.name} size={36} openFighter={openFighter} />
               <View style={styles.flex}>
                 <Text style={styles.rowTitle}>{fighter.name}</Text>
                 <Text style={styles.small}>{fighter === main ? 'Main · ' : fighter === secondary ? 'Secondary · ' : ''}{count(fighter.picks, 'pick')}</Text>
@@ -192,9 +193,10 @@ function Overview({ profile, threshold, switchTab, openEvent, openSet }: {
   );
 }
 
-function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEvent, openSet, viewerId, viewerMain }: {
+function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEvent, openSet, openFighter, viewerId, viewerMain }: {
   openSet: (id: string) => void; viewerId?: string; viewerMain?: string;
-  profile: Profile; threshold: number; tab: Tab; switchTab: (tab: Tab) => void; openPlayer: (id: string) => void; openEvent: (id: string) => void;
+  profile: Profile; threshold: number; tab: Tab; switchTab: (tab: Tab) => void; openPlayer: (id: string) => void;
+  openEvent: (id: string) => void; openFighter: (id: string) => void;
 }) {
   const [rival, setRival] = useState('');
   const [matchupMode, setMatchupMode] = useState<'all' | 'pair'>('all');
@@ -205,9 +207,9 @@ function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEv
     setRival('');
   }, [tab, profile]);
 
-  if (tab === 'Overview') return <Overview profile={profile} threshold={threshold} switchTab={switchTab} openEvent={openEvent} openSet={openSet} />;
+  if (tab === 'Overview') return <Overview profile={profile} threshold={threshold} switchTab={switchTab} openEvent={openEvent} openSet={openSet} openFighter={openFighter} />;
 
-  if (tab === 'Scout') return <Scout profile={profile} viewerId={viewerId} viewerMain={viewerMain} openSet={openSet} />;
+  if (tab === 'Scout') return <Scout profile={profile} viewerId={viewerId} viewerMain={viewerMain} openSet={openSet} openFighter={openFighter} />;
   if (tab === 'Trends') return <Trends profile={profile} openEvent={openEvent} />;
 
   if (tab === 'Matchups') {
@@ -216,7 +218,7 @@ function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEv
       <Panel title="Character matchups" detail={`${count(profile.gamesWithBothPicks, 'game')} with both picks recorded`}>
         <CategoryTabs options={[{ value: 'all', label: 'Against character' }, { value: 'pair', label: 'Character vs. character' }]}
           selected={matchupMode} onChange={value => { setMatchupMode(value); setLimit(12); }} label="Matchup view" />
-        {rows.length ? rows.slice(0, limit).map(row => <FighterRow key={row.id} row={row}
+        {rows.length ? rows.slice(0, limit).map(row => <FighterRow key={row.id} row={row} openFighter={openFighter}
           title={'character' in row ? `${row.character} vs. ${row.name}` : row.name} />) :
           <Text style={styles.muted}>No character picks for this view in the selected events.</Text>}
         {rows.length > limit && <Button label="Show more matchups" onPress={() => setLimit(limit + 12)} />}
@@ -240,7 +242,7 @@ function ProfileContent({ profile, threshold, tab, switchTab, openPlayer, openEv
     return (
       <Panel title="Played events" detail={profile.eventCount > profile.events.length ?
         `Latest ${profile.events.length} of ${count(profile.eventCount, 'event')}` : count(profile.eventCount, 'event')}>
-        {profile.events.length ? profile.events.slice(0, limit).map(item => <EventRow key={item.id} item={item} openEvent={openEvent} showUpsets />) :
+        {profile.events.length ? profile.events.slice(0, limit).map(item => <EventRow key={item.id} item={item} openEvent={openEvent} />) :
           <Text style={styles.muted}>No events match these filters.</Text>}
         {profile.events.length > limit && <Button label="Show more events" onPress={() => setLimit(limit + 12)} />}
       </Panel>
@@ -276,9 +278,10 @@ function UpcomingProfileEvents({ player, request, venue, revision, openEvent }: 
   </Panel>;
 }
 
-export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, openCompare, active, threshold, viewerId, scout }: {
+export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, openCompare, openFighter, active, threshold, viewerId, scout }: {
   openSet: (id: string) => void; openCompare: (id: string) => void; viewerId?: string; scout?: boolean;
   active: boolean; threshold: number; id: string; request: CachedRequest; openPlayer: (id: string) => void; openEvent: (id: string) => void;
+  openFighter: (id: string) => void;
 }) {
   const [events, setEvents] = useState<ImportedEvent[]>([]);
   const [links, setLinks] = useState<ProfileLink[]>([]);
@@ -370,10 +373,8 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
               {!!player.name && <Text style={styles.muted}>{player.name}</Text>}
               {!!location.label && <Text style={styles.small}>{[location.flag, location.label].filter(Boolean).join(' ')}</Text>}
               {!!fighters.length && <View style={styles.wrap}>
-                {fighters.map((fighter, index) => <View key={fighter.id} style={styles.wrap}
-                  accessibilityLabel={`${index ? 'Secondary' : 'Main'} ${fighter.name}`}>
-                  <FighterArt name={fighter.name} size={28} variant="stock" framed={false} />
-                </View>)}
+                {fighters.map((fighter, index) => <FighterLink key={fighter.id} name={fighter.name} size={28}
+                  label={`Open ${index ? 'secondary' : 'main'} fighter ${fighter.name}`} openFighter={openFighter} />)}
               </View>}
             </View>
           </View>
@@ -416,7 +417,7 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
           revision={retry} openEvent={openEvent} />}
         {tab === 'VODs' ? <ProfileVods playerId={id} playerTag={player.tag} events={events} period={period} venue={venue} active={active} refreshSince={vodRefresh} openSet={openSet} />
           : profile ? <ProfileContent profile={profile} threshold={threshold} tab={tab} switchTab={setTab} openPlayer={openPlayer}
-          openEvent={openEvent} openSet={openSet} viewerId={viewerId} viewerMain={viewerMain} /> :
+          openEvent={openEvent} openSet={openSet} openFighter={openFighter} viewerId={viewerId} viewerMain={viewerMain} /> :
           tab !== 'Events' && <Message title="No completed Ultimate singles sets in the loaded history" />}
       </>}
     </ScrollView>

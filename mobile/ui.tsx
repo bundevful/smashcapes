@@ -65,13 +65,15 @@ export function CategoryTabs<T extends string>({ options, selected, onChange, la
 }
 
 export function Dropdown<T extends string>({ options, selected, onChange, label }: {
-  options: readonly { value: T; label: string }[]; selected: T; onChange: (value: T) => void; label: string;
+  options: readonly { value: T; label: string; icon?: React.ReactNode }[]; selected: T; onChange: (value: T) => void; label: string;
 }) {
   const [open, setOpen] = React.useState(false);
-  const title = options.find(option => option.value === selected)?.label ?? label;
+  const option = options.find(option => option.value === selected);
+  const title = option?.label ?? label;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={title === label ? label : `${label}, ${title}`}
-      accessibilityState={{ expanded: open }} style={styles.filter} onPress={() => setOpen(true)}>
+      accessibilityState={{ expanded: open }} style={[styles.filter, !!option?.icon && styles.wrap]} onPress={() => setOpen(true)}>
+      {option?.icon}
       <Text style={styles.text}>{title}  ▾</Text>
     </Pressable>
     <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
@@ -83,7 +85,8 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
             {options.map(option => <Pressable key={option.value} accessibilityRole="radio"
               accessibilityState={{ checked: option.value === selected }}
               onPress={() => { onChange(option.value); setOpen(false); }}
-              style={[styles.dropdownItem, option.value === selected && styles.activeButton]}>
+              style={[styles.dropdownItem, !!option.icon && styles.wrap, option.value === selected && styles.activeButton]}>
+              {option.icon}
               <Text style={option.value === selected ? styles.accent : styles.text}>{option.label}</Text>
             </Pressable>)}
           </ScrollView>
@@ -151,11 +154,6 @@ export function FighterArt({ name, size, variant = size <= 40 ? 'stock' : 'portr
 export const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.base },
   flex: { flex: 1, minWidth: 0 },
-  header: {
-    minHeight: 66, backgroundColor: theme.window, borderBottomWidth: 1, borderColor: theme.border,
-    paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-  },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandName: { color: theme.text, fontSize: 23, fontWeight: '800', letterSpacing: -.7 },
   mark: { width: 27, height: 27, borderWidth: 2, borderColor: theme.accent, borderRadius: 8, overflow: 'hidden', transform: [{ rotate: '-9deg' }] },
   markVertical: { position: 'absolute', left: 8, top: 0, bottom: 0, width: 3, backgroundColor: theme.accent },

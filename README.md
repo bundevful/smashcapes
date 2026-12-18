@@ -1,6 +1,6 @@
 # Smashcapes
 
-A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate. The bottom bar opens your start.gg player profile and event history. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
+A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate. The top-left menu opens your start.gg profile, event history, the fighter roster, Tier Lists, and Saved. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
 
 ## Start.gg account setup
 
@@ -25,6 +25,22 @@ npm run check
 ```
 
 Use `npm run web` for the browser preview. A developer token can be entered in the preview to test the screens. The optional Node API and SQLite tournament-import tools remain available with `npm run api` and `npm run import -- <start.gg event or tournament URL>`.
+
+## Fighter catalog
+
+Tier Lists reads the Smashcapes data project's `index.json` and opens individual publications on demand. The category dropdown includes Rankings, Matchups, and Match Play. Use the fighter and topic filters to find specific publications, or browse them from the relevant fighter's page. Open any publication to save it. Use Refresh in the top-right options menu to update the current view.
+
+To publish a new entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs` there. Categories are defined in `library-categories.json`. The existing `tier_lists/` and `matchup_charts/` documents still work. Keep document IDs stable so existing bookmarks can reopen them.
+
+New documents use `schemaVersion: 1`, `game: "ssbu"`, a unique slug `id`, `title`, `author`, `publishedAt` (YYYY-MM-DD), and one or more `categoryIds`. Optional fields include `sourceUrl`, `summary`, `fighterIds` using roster IDs, and `tags` for moves, mechanics, and situations.
+
+| Type | Content |
+| --- | --- |
+| `tier-board` | `tiers` with a `label` and `entries`. An entry is a text label or an object with a `label` and optional `fighterId`. |
+| `table` | `columns` with a `label` and optional `type` (`text`, `number`, `percent`, or `fighter`), and `rows` with cells in the same order. Use `null` for an unknown value. |
+| `guide` | `blocks` of type `text` (optional `heading` and required `text`), `tier-board`, or `table`. Use text blocks for conditions and reasoning alongside the data. |
+
+An optional `fighterProfiles` array can list files under `fighters/`. Each document uses `schemaVersion: 1`, `type: "fighter-profile"`, `game: "ssbu"`, and a `fighterId`. Optional arrays accept `players` with `tag`, `playerId`, `detail`, and `sourceUrl`, `results` with `label`, `eventId`, and `url`, and `links` with `label` and `url`. Player and event IDs are start.gg IDs.
 
 ## Assets and stats
 
