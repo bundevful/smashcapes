@@ -72,9 +72,9 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
   const title = option?.label ?? label;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={title === label ? label : `${label}, ${title}`}
-      accessibilityState={{ expanded: open }} style={[styles.filter, !!option?.icon && styles.wrap]} onPress={() => setOpen(true)}>
+      accessibilityState={{ expanded: open }} style={[styles.filter, !!option?.icon && styles.dropdownIconRow]} onPress={() => setOpen(true)}>
       {option?.icon}
-      <Text style={styles.text}>{title}  ▾</Text>
+      <Text style={[styles.text, !!option?.icon && styles.dropdownIconText]}>{title}  ▾</Text>
     </Pressable>
     <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
       <View style={styles.dropdownOverlay}>
@@ -85,9 +85,9 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
             {options.map(option => <Pressable key={option.value} accessibilityRole="radio"
               accessibilityState={{ checked: option.value === selected }}
               onPress={() => { onChange(option.value); setOpen(false); }}
-              style={[styles.dropdownItem, !!option.icon && styles.wrap, option.value === selected && styles.activeButton]}>
+              style={[styles.dropdownItem, !!option.icon && styles.dropdownIconRow, option.value === selected && styles.activeButton]}>
               {option.icon}
-              <Text style={option.value === selected ? styles.accent : styles.text}>{option.label}</Text>
+              <Text style={[option.value === selected ? styles.accent : styles.text, !!option.icon && styles.dropdownIconText]}>{option.label}</Text>
             </Pressable>)}
           </ScrollView>
         </View>
@@ -201,6 +201,8 @@ export const styles = StyleSheet.create({
   dropdownOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#080a11b8', padding: 24 },
   dropdown: { width: '100%', maxWidth: 380, backgroundColor: theme.window, borderColor: theme.border, borderWidth: 1, borderRadius: 8, padding: 12, gap: 8 },
   dropdownItem: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 4 },
+  dropdownIconRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 6 },
+  dropdownIconText: { flexShrink: 1, textAlign: 'left' },
   filters: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 9 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   filter: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 5, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.base },

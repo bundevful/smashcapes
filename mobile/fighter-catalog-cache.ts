@@ -93,7 +93,7 @@ export function useFighterCatalog(active: boolean) {
 
 export function useLibraryPublication(entry: LibraryEntry | undefined) {
   const read = entry ? () => readJson(libraryPublicationUrl(entry)).then(value => readLibraryPublication(value, entry)) : undefined;
-  const key = entry ? `publication-${entry.type}-${entry.id}` : undefined;
+  const key = entry ? `publication-${entry.type}-${entry.id}${entry.type === 'tier-board' || entry.type === 'guide' ? '-v2' : ''}` : undefined;
   return useCatalogResource<LibraryPublication>(key, read, value => {
     const document = value as LibraryPublication;
     if (document?.type !== entry?.type) throw new Error('Invalid cached publication.');

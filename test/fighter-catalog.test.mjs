@@ -119,7 +119,11 @@ test('validates a guide with text, custom tier entries and typed table cells', (
   ];
   const doc = { ...entry, blocks };
   const publication = readLibraryPublication(doc, entry);
+  assert.equal(publication.blocks[1].showFighterLabels, true);
   assert.deepEqual(publication.blocks[1].tiers[0].entries, [{ label: 'Aerial' }, { label: 'Landing', fighterId: 'sora' }]);
+  const iconBoard = readLibraryPublication({ ...doc, blocks: [{ ...blocks[1], showFighterLabels: false }] }, entry);
+  assert.equal(iconBoard.blocks[0].showFighterLabels, false);
+  assert.deepEqual(iconBoard.blocks[0].tiers, publication.blocks[1].tiers);
   assert.deepEqual(publication.blocks[2].rows[0], ['mario', null]);
   assert.throws(() => readLibraryPublication({ ...doc, id: 'another-guide' }, entry), /Publication ID/);
   assert.throws(() => readLibraryPublication({ ...doc, blocks: [{ ...blocks[2], rows: [['mario', '100%']] }] }, entry), /numeric table cell/);

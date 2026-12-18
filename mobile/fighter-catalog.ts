@@ -168,7 +168,7 @@ const defaultCategories: Category[] = [
 ];
 export type LibraryIndex = { categories: Category[]; entries: LibraryEntry[]; fighterProfiles: FighterProfile[] };
 export type BoardEntry = { label: string; fighterId?: string };
-type TierBoard = { type: 'tier-board'; tiers: { label: string; entries: BoardEntry[] }[] };
+type TierBoard = { type: 'tier-board'; showFighterLabels: boolean; tiers: { label: string; entries: BoardEntry[] }[] };
 type TableCell = string | number | null;
 type PublicationTable = { type: 'table'; columns: { label: string; type: 'text' | 'number' | 'percent' | 'fighter' }[]; rows: TableCell[][] };
 export type GuideBlock = TierBoard | PublicationTable | { type: 'text'; text: string; heading?: string };
@@ -246,6 +246,7 @@ function readBlock(input: unknown): GuideBlock {
     };
     case 'tier-board': return {
       type: 'tier-board',
+      showFighterLabels: value.showFighterLabels !== false,
       tiers: distinct(list(value.tiers, 40).map(raw => {
         const tier = object(raw);
         return { label: string(tier.label), entries: list(tier.entries).map(rawEntry => {

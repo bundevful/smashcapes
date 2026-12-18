@@ -229,11 +229,16 @@ function PublicationBlock({ block, openFighter }: { block: GuideBlock; openFight
   if (block.type === 'tier-board') return <View>
     {block.tiers.map(tier => <View key={tier.label} style={local.ratingRow}>
       <View style={local.ratingLabelCell}><Text style={local.ratingLabel}>{tier.label}</Text></View>
-      <View style={[local.ratingEntries, local.boardEntries]}>
-        {tier.entries.map((entry, i) => <View key={i} style={local.boardEntry}>
-          {entry.fighterId && <FighterLink name={entry.fighterId} size={24} openFighter={openFighter} />}
-          <Text style={[styles.text, local.entryText]}>{entry.label}</Text>
-        </View>)}
+      <View style={[local.ratingEntries, block.showFighterLabels && local.boardEntries]}>
+        {tier.entries.map((entry, i) => {
+          const fighter = entry.fighterId && fighterId(entry.fighterId);
+          return !block.showFighterLabels && fighter
+            ? <FighterTile key={i} id={fighter} openFighter={openFighter} />
+            : <View key={i} style={local.boardEntry}>
+              {fighter && <FighterLink name={fighter} size={24} openFighter={openFighter} />}
+              <Text style={[styles.text, local.entryText]}>{entry.label}</Text>
+            </View>;
+        })}
       </View>
     </View>)}
   </View>;

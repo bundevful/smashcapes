@@ -36,7 +36,7 @@ New documents use `schemaVersion: 1`, `game: "ssbu"`, a unique slug `id`, `title
 
 | Type | Content |
 | --- | --- |
-| `tier-board` | `tiers` with a `label` and `entries`. An entry is a text label or an object with a `label` and optional `fighterId`. |
+| `tier-board` | `tiers` with a `label` and `entries`. An entry is a text label or an object with a `label` and optional `fighterId`. Set `showFighterLabels: false` for icon-only fighter entries. Text-only entries still show their labels. |
 | `table` | `columns` with a `label` and optional `type` (`text`, `number`, `percent`, or `fighter`), and `rows` with cells in the same order. Use `null` for an unknown value. |
 | `guide` | `blocks` of type `text` (optional `heading` and required `text`), `tier-board`, or `table`. Use text blocks for conditions and reasoning alongside the data. |
 
