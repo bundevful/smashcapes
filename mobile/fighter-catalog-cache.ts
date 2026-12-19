@@ -1,3 +1,5 @@
+import { defaultGame } from '../shared/games.mjs';
+import type { GameKey } from '../shared/games.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readCacheFile, writeCacheFile } from './cache-storage';
 import { fetchLibraryIndex, libraryPublicationUrl, readLibraryPublication } from './fighter-catalog';
@@ -79,10 +81,10 @@ function useCatalogResource<T>(key: string | undefined, read: (() => Promise<T>)
   };
 }
 
-export function useFighterCatalog(active: boolean) {
+export function useFighterCatalog(active: boolean, game: GameKey = defaultGame) {
   const enabled = useRef(false);
   if (active) enabled.current = true;
-  return useCatalogResource<LibraryIndex>(enabled.current ? cacheKey : undefined, () => fetchLibraryIndex(readJson), value => {
+  return useCatalogResource<LibraryIndex>(enabled.current ? (game === defaultGame ? cacheKey : `${cacheKey}-${game}`) : undefined, () => fetchLibraryIndex(readJson, game), value => {
     const snapshot = value as LibraryIndex;
     if (!Array.isArray(snapshot?.categories) || !Array.isArray(snapshot.entries) || !Array.isArray(snapshot.fighterProfiles)) {
       throw new Error('Invalid cached catalog.');
@@ -93,7 +95,7 @@ export function useFighterCatalog(active: boolean) {
 
 export function useLibraryPublication(entry: LibraryEntry | undefined) {
   const read = entry ? () => readJson(libraryPublicationUrl(entry)).then(value => readLibraryPublication(value, entry)) : undefined;
-  const key = entry ? `publication-${entry.type}-${entry.id}${entry.type === 'tier-board' || entry.type === 'guide' ? '-v2' : ''}` : undefined;
+  const key = entry ? `publication-${entry.game ? entry.game + '-' : ''}${entry.type}-${entry.id}${entry.type === 'tier-board' || entry.type === 'guide' ? '-v2' : ''}` : undefined;
   return useCatalogResource<LibraryPublication>(key, read, value => {
     const document = value as LibraryPublication;
     if (document?.type !== entry?.type) throw new Error('Invalid cached publication.');

@@ -48,3 +48,13 @@ test('uses event picks for results and counts a game once across pages', async (
   } } }), '2', ['7', '9']);
   assert.deepEqual(result, { 7: 'Random' });
 });
+
+test('distinguishes missing game history, partial history, and filters that exclude played sets', async () => {
+  const { emptyHistoryLabel, hasPlayedSets } = await import('../mobile/profile-filters.ts');
+  assert.equal(hasPlayedSets(null), false);
+  assert.equal(hasPlayedSets({ wins: 0, losses: 0 }), false);
+  assert.equal(hasPlayedSets({ wins: 0, losses: 1 }), true);
+  assert.equal(emptyHistoryLabel('roa2', false, false), 'No completed Rivals II singles sets found');
+  assert.equal(emptyHistoryLabel('melee', false, true), 'No Melee singles sets in the loaded history');
+  assert.equal(emptyHistoryLabel('ssbu', true, false), 'No sets match these filters');
+});

@@ -1,3 +1,4 @@
+import { useGame } from './game';
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { Period, Player, Profile, SetResult, Venue } from './api';
@@ -5,18 +6,18 @@ import { buildDirectory, deviceProfile, mergeEvents } from '../shared/device-ind
 import { playerLookup, readPlayerHistory } from '../shared/player-history.mjs';
 import type { ImportedEvent } from '../shared/startgg.mjs';
 import { usePageRefresh } from './page-refresh';
-import { periods, venues } from './profile-filters';
+import { emptyHistoryLabel, hasPlayedSets, periods, venues } from './profile-filters';
 import type { CachedRequest } from './query-cache';
 import { useSavedPlayers } from './saved';
 import { FighterLink } from './fighter-screens';
-import { Avatar, Button, Dropdown, FighterArt, Message, Panel, count, percent, record, showDate, styles, theme } from './ui';
+import { Avatar, Button, Dropdown, FighterArt, Message, Panel, PlayerName, count, percent, record, showDate, styles, theme } from './ui';
 
 export function SetRow({ set, openSet }: { set: SetResult; openSet: (id: string) => void }) {
   return <Pressable accessibilityRole="link" accessibilityLabel={`Open set against ${set.opponent} at ${set.event}`}
     onPress={() => openSet(set.id)} style={({ pressed }) => [styles.dataRow, pressed && styles.pressed]}>
     <Text style={[styles.outcome, set.won ? styles.win : styles.loss]}>{set.won ? 'W' : 'L'}</Text>
     <View style={styles.flex}>
-      <Text style={styles.rowTitle}>{set.opponent}</Text>
+      <PlayerName tag={set.opponent} prefix={set.opponentPrefix} />
       <Text style={styles.small}>{[set.event, set.round, showDate(set.at)].filter(Boolean).join(' · ')}</Text>
     </View>
     {!!set.score && <Text style={styles.number}>{set.score}</Text>}
@@ -115,6 +116,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
   id: string; viewer: Player | null; active: boolean; request: CachedRequest;
   openEvent: (id: string) => void; openSet: (id: string) => void;
 }) {
+  const game = useGame();
   const [left, setLeft] = useState<History | null>(null);
   const [right, setRight] = useState<History | null>(null);
   const [query, setQuery] = useState('');
@@ -131,26 +133,26 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
   useEffect(() => {
     let current = true;
     setLeftError('');
-    void readPlayerHistory(request, { id }).then(data => { if (current) setLeft(data); })
+    void readPlayerHistory(request, { id }, 1, game).then(data => { if (current) setLeft(data); })
       .catch(err => { if (current) setLeftError(err.message); });
     return () => { current = false; };
-  }, [id, request, issue]);
+  }, [id, request, issue, game]);
   useEffect(() => {
     if (!candidate) return;
     let current = true;
     setRight(null);
     setRightError('');
-    void readPlayerHistory(request, candidate).then(data => {
+    void readPlayerHistory(request, candidate, 1, game).then(data => {
       if (!current) return;
       if (data.player.id === id) setRightError('Choose a different player to compare.');
       else setRight(data);
     }).catch(err => { if (current) setRightError(err.message); });
     return () => { current = false; };
-  }, [candidate, id, request, issue]);
+  }, [candidate, id, request, issue, game]);
   usePageRefresh(active, () => {
-    void request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id } })
+    void request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id }, SmashcapesGameHistory: { id } })
       .then(() => right ? request.invalidate({
-        SmashcapesHistory: { id: right.player.id }, SmashcapesUltimateHistory: { id: right.player.id },
+        SmashcapesHistory: { id: right.player.id }, SmashcapesUltimateHistory: { id: right.player.id }, SmashcapesGameHistory: { id: right.player.id },
       }) : undefined).then(() => setIssue(value => value + 1));
   });
 
@@ -164,7 +166,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
     ];
     const results = await Promise.allSettled(samples.map(async ({ history, update }) => {
       if (!history?.nextPage) return;
-      const older = await readPlayerHistory(request, { id: history.player.id }, history.nextPage);
+      const older = await readPlayerHistory(request, { id: history.player.id }, history.nextPage, game);
       update(current => current === history ? {
         ...history, nextPage: older.nextPage, events: mergeEvents(history.events, older.events),
       } : current);
@@ -183,9 +185,16 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
   const directory = buildDirectory(all);
   const a = deviceProfile(all, directory, id, period, venue);
   const b = right ? deviceProfile(all, directory, right.player.id, period, venue) : null;
+  const historyLabel = (person: History, profile: Profile | null) => {
+    if (hasPlayedSets(profile)) return `${record(profile)} · ${percent(profile.wins, profile.wins + profile.losses)}`;
+    const hasOtherSets = (period !== 'all' || venue !== 'all') &&
+      hasPlayedSets(deviceProfile(all, directory, person.player.id, 'all', 'all'));
+    return emptyHistoryLabel(game, hasOtherSets, person.nextPage !== null);
+  };
   const opponentChoices = [...new Map([
-    ...(viewer ? [{ id: viewer.id, title: viewer.tag }] : []), ...saved,
-    ...(a?.opponents.slice(0, 12).map(opponent => ({ id: opponent.id, title: opponent.name })) ?? []),
+    ...(viewer ? [{ id: viewer.id, title: viewer.tag, prefix: viewer.prefix }] : []),
+    ...saved.map(item => ({ id: item.id, title: item.title, prefix: item.detail })),
+    ...(a?.opponents.slice(0, 12).map(opponent => ({ id: opponent.id, title: opponent.name, prefix: opponent.prefix })) ?? []),
   ].filter(item => item.id !== id).map(item => [item.id, item])).values()];
   const head = a?.opponents.find(opponent => opponent.id === right?.player.id);
   const rightOpponents = new Map(b?.opponents.map(opponent => [opponent.id, opponent]));
@@ -199,7 +208,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
     {!left && !leftError && <Message title="Loading player history" loading />}
     <Panel title="Choose a player">
       {!!opponentChoices.length && <Dropdown
-        options={opponentChoices.map(item => ({ value: item.id, label: item.title }))}
+        options={opponentChoices.map(item => ({ value: item.id, label: item.title, prefix: item.prefix }))}
         selected={candidate?.id ?? ''} onChange={value => { setSearchError(''); setCandidate({ id: value }); }}
         label="Saved players and opponents" />}
       <View style={styles.spaceBetween}>
@@ -218,11 +227,11 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
         <Dropdown options={venues} selected={venue} onChange={setVenue} label="Event format" />
       </View>
       <View style={styles.metrics}>
-        {([{ person: left.player, profile: a }, { person: right.player, profile: b }]).map(({ person, profile }) =>
-          <View key={person.id} style={styles.metric}>
-            <Avatar tag={person.tag} uri={person.avatar} fighter={profile?.characters[0]?.name} />
-            <Text style={styles.rowTitle}>{person.tag}</Text>
-            <Text style={styles.small}>{profile ? `${record(profile)} · ${percent(profile.wins, profile.wins + profile.losses)}` : 'No sets in this sample'}</Text>
+        {([{ history: left, profile: a }, { history: right, profile: b }]).map(({ history, profile }) =>
+          <View key={history.player.id} style={styles.metric}>
+            <Avatar tag={history.player.tag} uri={history.player.avatar} fighter={profile?.characters[0]?.name} />
+            <PlayerName tag={history.player.tag} prefix={history.player.prefix} />
+            <Text style={styles.small}>{historyLabel(history, profile)}</Text>
           </View>)}
       </View>
       {(!!left.nextPage || !!right.nextPage) && <View style={styles.fighter}>
@@ -230,10 +239,10 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
         <Button label={readingOlder ? 'Loading history…' : 'Load older sets'} disabled={readingOlder} onPress={() => { void loadOlder(); }} />
         {!!olderError && <Text style={styles.lossText}>{olderError}</Text>}
       </View>}
-      <Panel title="Head-to-head" detail={head ? `${left.player.tag} ${record(head)} ${right.player.tag}` : undefined}>
+      {hasPlayedSets(a) && hasPlayedSets(b) && <Panel title="Head-to-head" detail={head ? `${left.player.tag} ${record(head)} ${right.player.tag}` : undefined}>
         {head ? head.recent.map(set => <SetRow key={set.id} set={set} openSet={openSet} />)
           : <Text style={styles.muted}>No head-to-head sets in this sample.</Text>}
-      </Panel>
+      </Panel>}
       {!!shared.length && <Panel title="Shared events">
         {shared.slice(0, 12).map(event => <Pressable key={event.id} accessibilityRole="link" onPress={() => openEvent(event.id)}
           style={styles.dataRow}>
@@ -248,7 +257,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
       {!!common.length && <Panel title="Common opponents" detail={`${left.player.tag} / ${right.player.tag}`}>
         {common.slice(0, 15).map(opponent => <View key={opponent.id} style={styles.dataRow}>
           <Avatar tag={opponent.name} uri={opponent.avatar} />
-          <Text style={[styles.rowTitle, styles.flex]}>{opponent.name}</Text>
+          <PlayerName tag={opponent.name} prefix={opponent.prefix} style={[styles.rowTitle, styles.flex]} />
           <Text style={styles.number}>{record(opponent)} / {record(rightOpponents.get(opponent.id)!)}</Text>
         </View>)}
       </Panel>}

@@ -43,7 +43,7 @@ export function summarize(events, sets) {
     gameWins += consistentScore ? own : countedWins;
     gameLosses += consistentScore ? other : countedLosses;
     const result = {
-      id: set.id, opponentId: set.opponent, opponent: set.opponent_tag, won, at: set.at,
+      id: set.id, opponentId: set.opponent, opponent: set.opponent_tag, opponentPrefix: set.opponent_prefix ?? '', won, at: set.at,
       event: set.tournament, eventId: set.event_id, eventSlug: set.event_slug, round: set.round,
       score: validScore ? `${own}–${other}` : null,
     };
@@ -56,7 +56,7 @@ export function summarize(events, sets) {
     if (recent.length < 100) recent.push(result);
     if (set.opponent) {
       const opponent = addResult(opponents, set.opponent,
-        { id: set.opponent, name: set.opponent_tag, avatar: set.opponent_avatar ?? '', recent: [] }, won);
+        { id: set.opponent, name: set.opponent_tag, prefix: set.opponent_prefix ?? '', avatar: set.opponent_avatar ?? '', recent: [] }, won);
       if (!opponent.avatar && set.opponent_avatar) opponent.avatar = set.opponent_avatar;
       if (opponent.recent.length < 6) opponent.recent.push(result);
     }

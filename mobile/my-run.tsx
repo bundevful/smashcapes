@@ -3,12 +3,12 @@ import { Pressable, Text, View } from 'react-native';
 import { readMyRun } from '../shared/account-data.mjs';
 import type { MyEntry, RunSet } from '../shared/account-data.mjs';
 import type { CachedRequest } from './query-cache';
-import { Button, Message, Panel, count, styles } from './ui';
+import { Button, Message, Panel, PlayerName, count, styles } from './ui';
 
 function opponentOf(set: RunSet, myId: string) {
   const rival = set.slots.find(slot => slot.entrant && slot.entrant.id !== myId)?.entrant;
   const player = rival?.players.length === 1 ? rival.players[0] : undefined;
-  return { name: player?.tag || rival?.name || 'Awaiting entrant', playerId: player?.id ?? '' };
+  return { name: player?.tag || rival?.name || 'Awaiting entrant', prefix: player?.prefix, playerId: player?.id ?? '' };
 }
 
 export function MyRun({ entry, id, revision, request, openScout, openSet, openPool }: {
@@ -41,7 +41,7 @@ export function MyRun({ entry, id, revision, request, openScout, openSet, openPo
     {!!error && <Message title="Could not load your sets" detail={error} action={() => setRetry(value => value + 1)} />}
     {!run && !error && <Message title="Loading your run" loading />}
     {!!next && !!opponent && <Panel title={next.state === 2 ? 'Set in progress' : 'Next scheduled set'}>
-      <Text style={styles.rowTitle}>{opponent.name}</Text>
+      <PlayerName tag={opponent.name} prefix={opponent.prefix} />
       <Text style={styles.small}>{[next.label, next.pool ? `Pool ${next.pool.identifier}` : '',
         next.station ? `Station ${next.station}` : ''].filter(Boolean).join(' · ')}</Text>
       <View style={styles.wrap}>
@@ -51,15 +51,18 @@ export function MyRun({ entry, id, revision, request, openScout, openSet, openPo
     </Panel>}
     {!!run && <Panel title="Completed sets" detail={count(run.played.length, 'set')}>
       {!run.played.length && <Text style={styles.muted}>No completed sets yet.</Text>}
-      {run.played.map(set => <Pressable key={set.id} accessibilityRole="link"
-        accessibilityLabel={`Open set against ${opponentOf(set, entry.id).name}`} onPress={() => openSet(set.id)} style={styles.dataRow}>
+      {run.played.map(set => {
+        const opponent = opponentOf(set, entry.id);
+        return <Pressable key={set.id} accessibilityRole="link"
+        accessibilityLabel={`Open set against ${[opponent.prefix, opponent.name].filter(Boolean).join(' ')}`} onPress={() => openSet(set.id)} style={styles.dataRow}>
         <Text style={[styles.outcome, set.winner === entry.id ? styles.win : styles.loss]}>{set.winner === entry.id ? 'W' : 'L'}</Text>
         <View style={styles.flex}>
-          <Text style={styles.rowTitle}>{opponentOf(set, entry.id).name}</Text>
+          <PlayerName tag={opponent.name} prefix={opponent.prefix} />
           {!!set.label && <Text style={styles.small}>{set.label}</Text>}
         </View>
         {!!set.score && <Text style={styles.number}>{set.score}</Text>}
-      </Pressable>)}
+      </Pressable>;
+      })}
     </Panel>}
   </View>;
 }

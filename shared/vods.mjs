@@ -1,3 +1,5 @@
+import { defaultGame, games } from './games.mjs';
+
 export const vodChannels = {
   UCj1J3QuIftjOq9iv_rr7Egw: 'VGBootCamp',
   'UCuqHkuJKCbgarPZSX7-jdGA': 'Coliseo Smash',
@@ -7,17 +9,58 @@ export const vodChannels = {
 const videoId = /^[A-Za-z0-9_-]{11}$/;
 const otherFormats = /\b(?:squad\s*strike|doubles|dobles|duplas|2\s*v\s*2|crew battle|friendlies|amistosos)\b/i;
 const normalize = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const eventName = text => normalize(text).replace(/(?:^|\s)(?:super )?smash bros ultimate$/, '').trim();
+const eventName = text => normalize(text).replace(/(?:^|\s)(?:super )?smash bros (?:ultimate|melee)$/, '').trim();
 
-export function approvedVods(rows) {
+const channelId = /^UC[A-Za-z0-9_-]{22}$/;
+const gameMarkers = {
+  ssbu: /\b(?:ultimate|ssbu)\b/i,
+  melee: /\b(?:melee|ssbm)\b/i,
+  roa2: /\b(?:rivals (?:of aether )?(?:ii|2)|roa\s*2|r2cs)\b/i,
+};
+
+export function readVodPolicies(value) {
+  if (value?.schemaVersion !== 1 || !value.games || typeof value.games !== 'object') {
+    throw new Error('Invalid VOD channel catalog.');
+  }
+  return Object.fromEntries(Object.keys(games).flatMap(game => {
+    const entries = value.games[game];
+    if (entries === undefined) return [];
+    if (Array.isArray(entries) || !entries || typeof entries !== 'object' || Object.keys(entries).length > 30) {
+      throw new Error('Invalid VOD channel list.');
+    }
+    const requireGameTag = [];
+    const channels = Object.fromEntries(Object.entries(entries).map(([id, info]) => {
+      if (!channelId.test(id) || typeof info?.name !== 'string' || !info.name.trim() || info.name.length > 100 ||
+        (info.requireGameTag !== undefined && typeof info.requireGameTag !== 'boolean')) {
+        throw new Error('Invalid VOD channel.');
+      }
+      if (info.requireGameTag) requireGameTag.push(id);
+      return [id, info.name.trim()];
+    }));
+    return [[game, { game, channels, requireGameTag }]];
+  }));
+}
+
+export function fallbackVodPolicy(game = defaultGame) {
+  return { game, channels: game === defaultGame ? vodChannels : {}, requireGameTag: [] };
+}
+
+export function approvedVods(rows, policy = fallbackVodPolicy()) {
   if (!Array.isArray(rows)) return [];
+  const { channels, game, requireGameTag } = policy;
   return rows.filter(row => Array.isArray(row) && typeof row[0] === 'string' && videoId.test(row[0]) &&
-    Object.hasOwn(vodChannels, row[1]) && typeof row[2] === 'string' && row[2].length <= 300 &&
-    !otherFormats.test(row[2]));
+    typeof row[1] === 'string' && Object.hasOwn(channels, row[1]) && typeof row[2] === 'string' && row[2].length <= 300 &&
+    !otherFormats.test(row[2]) &&
+    !Object.entries(gameMarkers).some(([key, marker]) => key !== game && marker.test(row[2])) &&
+    (!requireGameTag.includes(row[1]) || gameMarkers[game].test(row[2])));
+}
+
+export function mergeChannelVods(policy, ...lists) {
+  return [...new Map(lists.flatMap(list => approvedVods(list, policy)).map(row => [row[0], row])).values()];
 }
 
 export function mergeVods(...lists) {
-  return [...new Map(lists.flatMap(approvedVods).map(row => [row[0], row])).values()];
+  return mergeChannelVods(fallbackVodPolicy(), ...lists);
 }
 
 function xmlText(text) {
@@ -29,7 +72,7 @@ function xmlText(text) {
   });
 }
 
-export function parseYoutubeSearchPage(html) {
+export function parseYoutubeSearchPage(html, policy = fallbackVodPolicy()) {
   const assigned = html.match(/(?:var ytInitialData\s*=|window\["ytInitialData"\]\s*=)\s*([\s\S]+?);?\s*<\/script>/)?.[1];
   const embedded = html.match(/<script\b[^>]*\bid=["']yt-initial-data["'][^>]*>([\s\S]*?)<\/script>/)?.[1];
   const data = JSON.parse(embedded ?? assigned ?? 'null');
@@ -43,7 +86,7 @@ export function parseYoutubeSearchPage(html) {
     if (video) {
       const owner = (video.ownerText ?? video.shortBylineText)?.runs
         ?.map(part => part.navigationEndpoint?.browseEndpoint?.browseId)
-        .find(channel => Object.hasOwn(vodChannels, channel));
+        .find(channel => Object.hasOwn(policy.channels, channel));
       const title = video.title?.runs?.map(part => part.text).join('') ?? video.title?.simpleText;
       items.push([video.videoId, owner, title]);
     }
@@ -51,12 +94,12 @@ export function parseYoutubeSearchPage(html) {
       if (child && typeof child === 'object') stack.push(child);
     }
   }
-  return mergeVods(items);
+  return mergeChannelVods(policy, items);
 }
 
-export function parseYoutubeApiResults(data) {
+export function parseYoutubeApiResults(data, policy = fallbackVodPolicy()) {
   return approvedVods((data?.items ?? []).map(item =>
-    [item.id?.videoId, item.snippet?.channelId, xmlText(item.snippet?.title ?? '')]));
+    [item.id?.videoId, item.snippet?.channelId, xmlText(item.snippet?.title ?? '')]), policy);
 }
 
 function roundKey(value) {
@@ -74,7 +117,7 @@ function roundKey(value) {
 function titleParts(title) {
   const sides = title.replace(/\([^()]*\)/g, ' ').split(/\b(?:vs\.?|versus|contra)\s+/i);
   if (sides.length !== 2) return null;
-  const right = sides[1].split(/\s+[-–—]\s+|\s+\|\s+(?=(?:winners?|losers?|grand|singles)\b)|\b(?:super )?smash (?:bros|ultimate)\b/i)[0];
+  const right = sides[1].split(/\s+[-–—]\s+|\s+\|\s+(?=(?:winners?|losers?|grand|singles)\b)|\b(?:super )?smash (?:bros|ultimate|melee)\b|\b(?:ssbm|ssbu|melee|rivals (?:of aether )?(?:ii|2)|roa\s*2|r2cs)\s*(?:singles)?\s*$/i)[0];
   return {
     left: normalize(sides[0]),
     leftPlayer: normalize(sides[0].split(/\s+[|–—-]\s+|:\s+/).at(-1)),

@@ -90,7 +90,7 @@ export function openStore(path = process.env.SMASHCAPES_DB || 'data/smashcapes.s
         FROM entrants mine JOIN sets s ON s.b = mine.id WHERE mine.player_id = ?
     )
     SELECT s.*, ev.tournament, ev.name AS event_name, ev.slug AS event_slug,
-      opp.seed AS opponent_seed, opp.player_id AS opponent, coalesce(p.tag, opp.tag) AS opponent_tag
+      opp.seed AS opponent_seed, opp.player_id AS opponent, coalesce(p.tag, opp.tag) AS opponent_tag, p.prefix AS opponent_prefix
     FROM played s JOIN events ev ON ev.id = s.event_id
     JOIN entrants opp ON opp.id = s.opponent_id LEFT JOIN players p ON p.id = opp.player_id
     WHERE (opp.player_id IS NULL OR opp.player_id <> ?) AND ev.at >= ? AND (? = -1 OR ev.online = ?)

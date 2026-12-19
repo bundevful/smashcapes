@@ -1,3 +1,6 @@
+import { games } from '../shared/games.mjs';
+import type { GameKey } from '../shared/games.mjs';
+import { GameLogo, useGame } from './game';
 import React, { useEffect, useState } from 'react';
 import { Linking, ScrollView, Text, View } from 'react-native';
 import { readSetDetails } from '../shared/account-data.mjs';
@@ -6,8 +9,9 @@ import { usePageRefresh } from './page-refresh';
 import type { CachedRequest } from './query-cache';
 import { findSetVod } from '../shared/vods.mjs';
 import { vodUrl } from './vods';
+import { useVodChannels } from './vod-channels';
 import { useVodSearch } from './youtube-search';
-import { Button, FighterArt, Message, Panel, showDate, styles } from './ui';
+import { Button, FighterArt, Message, Panel, PlayerName, showDate, styles } from './ui';
 
 function safeVod(value: string) {
   try {
@@ -17,8 +21,9 @@ function safeVod(value: string) {
 }
 
 export function SetScreen({ id, active, request, openPlayer, openEvent }: {
-  id: string; active: boolean; request: CachedRequest; openPlayer: (id: string) => void; openEvent: (id: string) => void;
+  id: string; active: boolean; request: CachedRequest; openPlayer: (id: string) => void; openEvent: (id: string, game?: GameKey) => void;
 }) {
+  const game = useGame();
   const [details, setDetails] = useState<DetailedSet | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -41,8 +46,9 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
     ].filter(Boolean)),
   } : null;
   const query = candidate?.players.length === 2 && candidate.players.every(names => names.length) ?
-    [candidate.event, ...candidate.players.map(names => names[0])].join(' ') : '';
-  const { videos } = useVodSearch(query ? [query] : [], active);
+    [candidate.event, ...candidate.players.map(names => names[0]), games[details?.game ?? game].vodSearchName].filter(Boolean).join(' ') : '';
+  const { policy, loading } = useVodChannels(details?.game ?? game, active && !!query);
+  const { videos } = useVodSearch(query ? [query] : [], active && !loading, policy);
   const replay = candidate ? findSetVod(videos, candidate) : undefined;
   const vod = reportedVod || (replay ? vodUrl(replay[0]) : '');
 
@@ -51,6 +57,7 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
     {!details && !error && <Message title="Loading set" loading />}
     {!!details && <>
       <View style={styles.hero}>
+        <GameLogo game={details.game} />
         <Text accessibilityRole="header" style={styles.profileTitle}>{details.label || 'Set details'}</Text>
         <Text style={styles.muted}>{[details.tournament, details.eventName, showDate(details.completedAt || details.startedAt || 0)]
           .filter(Boolean).join(' · ')}</Text>
@@ -60,7 +67,7 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
           details.state === 2 ? 'In progress' : details.state === 3 ? 'Completed' : '',
         ].filter(Boolean).join(' · ')}</Text>
         <View style={styles.wrap}>
-          <Button label="Open event" onPress={() => openEvent(details.eventId)} />
+          <Button label="Open event" onPress={() => openEvent(details.eventId, details.game)} />
           {!!vod && <Button label="Watch VOD ↗" onPress={() => { void Linking.openURL(vod).catch(console.warn); }} />}
         </View>
       </View>
@@ -70,9 +77,8 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
           const player = entrant?.players.length === 1 ? entrant.players[0] : undefined;
           return <View key={index} style={styles.dataRow}>
             <View style={styles.flex}>
-              <Text style={entrant?.id === details.winner ? styles.accent : styles.rowTitle}>
-                {player?.tag || entrant?.name || 'Awaiting entrant'}
-              </Text>
+              <PlayerName tag={player?.tag || entrant?.name || 'Awaiting entrant'} prefix={player?.prefix}
+                style={entrant?.id === details.winner ? styles.accent : styles.rowTitle} />
               {entrant?.id === details.winner && <Text style={styles.small}>Winner</Text>}
             </View>
             {!!player?.id && <Button label="Profile" onPress={() => openPlayer(player.id)} />}
@@ -86,13 +92,14 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
           {details.slots.map((slot, index) => {
             const entrant = slot.entrant;
             if (!entrant) return null;
+            const player = entrant.players.length === 1 ? entrant.players[0] : undefined;
             const picks = game.picks.filter(pick => pick.entrant === entrant.id);
             const stocks = game.stocks[index];
             return <View key={entrant.id} style={styles.dataRow}>
               {picks.map((pick, pickIndex) => <FighterArt key={pickIndex} name={pick.name} size={28} framed={false} />)}
               <View style={styles.flex}>
-                <Text style={entrant.id === game.winner ? styles.accent : styles.text}>{entrant.name}
-                  {entrant.id === game.winner ? ' · Won' : ''}</Text>
+                <PlayerName tag={player?.tag || entrant.name} prefix={player?.prefix}
+                  style={entrant.id === game.winner ? styles.accent : styles.text} suffix={entrant.id === game.winner ? ' · Won' : ''} />
                 {!!picks.length && <Text style={styles.small}>{picks.map(pick => pick.name).join(' / ')}</Text>}
               </View>
               {stocks != null && stocks >= 0 && <Text style={styles.small}>{stocks} {stocks === 1 ? 'stock' : 'stocks'}</Text>}

@@ -1,11 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { games } from '../shared/games.mjs';
+import type { GameKey } from '../shared/games.mjs';
+import { GameLogo, useGame } from './game';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { readAttendees, readCompleteBracket, readEventDetails, readEventResults, readMyEntry, readLiveBracket, readResultCharacters, readMyEvents, readPhaseSeeds, readPools, readUpcomingEvents } from '../shared/account-data.mjs';
-import type { Account, AccountEvent, Attendee, BracketMatch, EventDetails, LiveSet, MyEntry, MatchSlot, Page, Phase } from '../shared/account-data.mjs';
+import { Accuracy, getCurrentPositionAsync, requestForegroundPermissionsAsync } from 'expo-location';
+import { discoverTournaments, readAttendees, readCompleteBracket, readEventDetails, readEventResults, readMyEntry, readLiveBracket, readResultCharacters, readMyEvents, readPhaseSeeds, readPools, readTournamentDetails, readUpcomingEvents } from '../shared/account-data.mjs';
+import type { Account, AccountEvent, Attendee, BracketMatch, DiscoverArea, EventDetails, LiveSet, MyEntry, MatchSlot, Page, Phase, TournamentDetails } from '../shared/account-data.mjs';
 import { bracketMetrics, layoutBracket, publishedBracketMatches } from '../shared/bracket-layout.mjs';
 import type { CachedRequest } from './query-cache';
 import { usePageRefresh } from './page-refresh';
-import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, RemoteArt, count, showDate, startgg, styles, theme } from './ui';
+import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, PlayerName, RemoteArt, count, showDate, startgg, styles, theme } from './ui';
 
 import { BracketViewport } from './bracket-viewport';
 import type { BracketCamera } from './bracket-viewport';
@@ -18,12 +22,19 @@ export function usePages<T extends { id: string }>(read: (page: number) => Promi
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [issue, setIssue] = useState(0);
+  const generation = useRef(0);
+  const previousRead = useRef(read);
 
   useEffect(() => {
     let current = true;
+    generation.current++;
+    if (previousRead.current !== read) {
+      previousRead.current = read;
+      setItems([]);
+    }
     setLoading(true);
     setError('');
-    setNextPage(1);
+    setNextPage(null);
     read(1).then(result => {
       if (!current) return;
       setItems(result.items);
@@ -33,21 +44,23 @@ export function usePages<T extends { id: string }>(read: (page: number) => Promi
     }).finally(() => {
       if (current) setLoading(false);
     });
-    return () => { current = false; };
+    return () => { current = false; generation.current++; };
   }, [read, issue]);
 
   async function more() {
     if (!nextPage || loading) return;
+    const request = generation.current;
     setLoading(true);
     setError('');
     try {
       const result = await read(nextPage);
+      if (generation.current !== request) return;
       setItems(previous => [...new Map([...previous, ...result.items].map(row => [row.id, row])).values()]);
       setNextPage(result.nextPage);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'This page is unavailable.');
+      if (generation.current === request) setError(err instanceof Error ? err.message : 'This page is unavailable.');
     } finally {
-      setLoading(false);
+      if (generation.current === request) setLoading(false);
     }
   }
 
@@ -58,15 +71,19 @@ const eventStatus: Record<string, string> = {
   COMPLETED: 'Completed', ACTIVE: 'In progress', CREATED: 'Upcoming', READY: 'Upcoming',
 };
 
-export function EventCard({ item, open }: { item: AccountEvent; open: () => void }) {
+export function EventCard({ item, open, withinTournament = false }: { item: AccountEvent; open: () => void; withinTournament?: boolean }) {
   return (
     <Pressable accessibilityRole="button" onPress={open}
       style={({ pressed }) => [local.eventCard, pressed && styles.pressed]}>
-      <RemoteArt uri={item.thumbnail} width={62} height={62}
-        placeholder={<View style={local.eventPlaceholder}><Text style={styles.accent}>◆</Text></View>} />
+      <View>
+        <RemoteArt uri={item.thumbnail} width={62} height={62}
+          placeholder={<View style={local.eventPlaceholder}><Text style={styles.accent}>◆</Text></View>} />
+        <View style={local.eventGameBadge}><GameLogo game={item.game} width={43} height={15} /></View>
+      </View>
       <View style={styles.flex}>
-        <Text style={styles.panelTitle}>{item.tournament || item.name}</Text>
-        <Text style={styles.muted}>{[item.name, showDate(item.at), item.online ? 'Online' : item.location].filter(Boolean).join(' · ')}</Text>
+        <Text style={styles.panelTitle}>{withinTournament ? item.name : item.tournament || item.name}</Text>
+        <Text style={styles.muted}>{withinTournament ? (item.eventStarts ? fullDate.format(item.eventStarts * 1000) : '') :
+          [item.name, showDate(item.at), item.online ? 'Online' : item.location].filter(Boolean).join(' · ')}</Text>
         <Text style={styles.small}>{[eventStatus[item.state], count(item.entrants, 'entrant')].filter(Boolean).join(' · ')}</Text>
       </View>
       <Text style={styles.accent}>›</Text>
@@ -74,17 +91,139 @@ export function EventCard({ item, open }: { item: AccountEvent; open: () => void
   );
 }
 
-export function MyEvents({ account, request, openEvent, active }: { active: boolean; account: Account; request: CachedRequest; openEvent: (id: string) => void }) {
-  const read = useCallback((page: number) => readMyEvents(request, account.slug, page), [request, account.slug]);
-  const readUpcoming = useCallback((page: number) => readUpcomingEvents(request, account, page), [request, account]);
+function TournamentCard({ title, image, gameKeys, subtitle, detail, open }: {
+  title: string; image: string; gameKeys: GameKey[]; subtitle: string; detail?: string; open: () => void;
+}) {
+  return <Pressable accessibilityRole="button" onPress={open}
+    style={({ pressed }) => [local.eventCard, pressed && styles.pressed]}>
+    <RemoteArt uri={image} width={62} height={62} placeholder={<View style={local.eventPlaceholder}><Text style={styles.accent}>◆</Text></View>} />
+    <View style={styles.flex}>
+      <Text style={styles.panelTitle}>{title}</Text>
+      {!!subtitle && <Text style={styles.muted}>{subtitle}</Text>}
+      {!!detail && <Text style={styles.small}>{detail}</Text>}
+      <View style={styles.wrap}>{gameKeys.map(game => <GameLogo key={game} game={game} width={44} height={15} />)}</View>
+    </View>
+    <Text style={styles.accent}>›</Text>
+  </Pressable>;
+}
+
+type EventsProps = {
+  active: boolean; account: Account; request: CachedRequest; openEvent: (id: string, game: GameKey) => void;
+  openTournament: (id: string) => void;
+};
+const gameOptions: { value: GameKey | 'all'; label: string }[] = [
+  { value: 'all', label: 'All games' }, ...Object.entries(games).map(([value, { label }]) => ({ value: value as GameKey, label })),
+];
+const eventCategories = [{ value: 'discover', label: 'Discover' }, { value: 'mine', label: 'My tournaments' }] as const;
+
+export function TournamentsScreen(props: EventsProps) {
+  const [tab, setTab] = useState<typeof eventCategories[number]['value']>('discover');
+  const [openedMine, setOpenedMine] = useState(false);
+  return <View style={styles.flex}>
+    <View style={styles.profileScroll}>
+      <Text accessibilityRole="header" style={styles.profileTitle}>Tournaments</Text>
+      <CategoryTabs options={eventCategories} selected={tab} onChange={next => {
+        setTab(next);
+        if (next === 'mine') setOpenedMine(true);
+      }} label="Tournament categories" />
+    </View>
+    <View style={tab === 'discover' ? styles.flex : local.hidden}><DiscoverTournaments {...props} active={props.active && tab === 'discover'} /></View>
+    {openedMine && <View style={tab === 'mine' ? styles.flex : local.hidden}><MyEvents {...props} active={props.active && tab === 'mine'} /></View>}
+  </View>;
+}
+
+const radiusOptions = ['25', '50', '100', '250'].map(value => ({ value, label: `${value} km` }));
+const areaOptions = [{ value: 'world', label: 'Worldwide' }, { value: 'nearby', label: 'Nearby' }, { value: 'country', label: 'By country' }] as const;
+
+type DiscoverProps = Pick<EventsProps, 'request' | 'openTournament' | 'active'>;
+
+function DiscoverTournaments({ request, openTournament, active }: DiscoverProps) {
+  const game = useGame();
+  const [scope, setScope] = useState<GameKey | 'all'>(game);
+  const [mode, setMode] = useState<typeof areaOptions[number]['value']>('world');
+  const [radius, setRadius] = useState('100');
+  const [coordinates, setCoordinates] = useState<[number, number]>();
+  const [countryInput, setCountryInput] = useState('');
+  const [country, setCountry] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState('');
+
+  async function useLocation() {
+    setLocating(true);
+    setLocationError('');
+    try {
+      const permission = await requestForegroundPermissionsAsync();
+      if (!permission.granted) throw new Error('Location access is unavailable. You can search by country.');
+      const { coords } = await getCurrentPositionAsync({ accuracy: Accuracy.Balanced });
+      setCoordinates([Number(coords.latitude.toFixed(2)), Number(coords.longitude.toFixed(2))]);
+    } catch (error) {
+      setLocationError(error instanceof Error ? error.message : 'Could not read your location.');
+    } finally {
+      setLocating(false);
+    }
+  }
+
+  const countryCode = countryInput.trim().toUpperCase();
+  const area = useMemo<DiscoverArea | undefined>(() => mode === 'world' ? {} : mode === 'country'
+    ? country ? { country } : undefined
+    : coordinates ? { nearby: { coordinates, radius: Number(radius) } } : undefined, [mode, country, coordinates, radius]);
+  return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll} keyboardShouldPersistTaps="handled">
+    <View style={styles.wrap}>
+      <Dropdown label="Game" options={gameOptions} selected={scope} onChange={setScope} />
+      <Dropdown label="Area" options={areaOptions} selected={mode} onChange={setMode} />
+      {mode === 'nearby' && <Dropdown label="Radius" options={radiusOptions} selected={radius} onChange={setRadius} />}
+    </View>
+    {mode === 'nearby' && <View style={styles.wrap}>
+      <Button label={locating ? 'Getting location…' : coordinates ? 'Update location' : 'Use my location'}
+        disabled={locating} onPress={() => { void useLocation(); }} />
+      {!!locationError && <Text style={styles.lossText}>{locationError}</Text>}
+    </View>}
+    {mode === 'country' && <View style={styles.wrap}>
+      <TextInput accessibilityLabel="Country code" placeholder="Country code (e.g. CL)" placeholderTextColor={theme.muted}
+        autoCapitalize="characters" autoCorrect={false} maxLength={2} value={countryInput}
+        onChangeText={setCountryInput} style={[styles.modalInput, styles.flex]} />
+      <Button label="Search" disabled={!/^[A-Z]{2}$/.test(countryCode)} onPress={() => setCountry(countryCode)} />
+    </View>}
+    {!!area && <DiscoverResults key={JSON.stringify([scope, area])} game={scope} area={area} request={request} openTournament={openTournament} active={active} />}
+  </ScrollView>;
+}
+
+function DiscoverResults({ game, area, request, openTournament, active }: DiscoverProps & { game: GameKey | 'all'; area: DiscoverArea }) {
+  const read = useCallback((page: number) => discoverTournaments(request, page, game, area), [request, game, area]);
+  const results = usePages(read);
+  async function refresh() {
+    if (results.loading) return;
+    await request.invalidate({ SmashcapesDiscoverTournaments: true });
+    results.reload();
+  }
+  usePageRefresh(active, () => { void refresh(); });
+  return <Panel title="Upcoming tournaments">
+    {results.items.map(item => <TournamentCard key={item.id} title={item.name} image={item.thumbnail}
+      gameKeys={item.games} open={() => openTournament(item.id)}
+      subtitle={[showDate(item.at), item.online ? 'Online' : item.location].filter(Boolean).join(' · ')}
+      detail={[item.distanceKm === undefined ? '' : `≈ ${item.distanceKm} km`, item.registrationOpen ? 'Registration open' : ''].filter(Boolean).join(' · ')} />)}
+    {!!results.error && <Message title="Could not discover tournaments" detail={results.error} action={results.items.length ? () => { void results.more(); } : results.reload} />}
+    {results.loading && !results.items.length && <Text style={styles.muted}>Loading upcoming tournaments…</Text>}
+    {!results.loading && !results.error && !results.items.length && !results.nextPage && <Text style={styles.muted}>No upcoming tournaments found for these filters.</Text>}
+    {!!results.nextPage && !results.loading && !results.error && <Button label="More tournaments" onPress={() => { void results.more(); }} />}
+  </Panel>;
+}
+
+function MyEvents({ account, request, openEvent, openTournament, active }: EventsProps) {
+  const game = useGame();
+  const [scope, setScope] = useState<GameKey | 'all'>(game);
+  const read = useCallback((page: number) => readMyEvents(request, account.slug, page, scope), [request, account.slug, scope]);
+  const readUpcoming = useCallback((page: number) => readUpcomingEvents(request, account, page, scope), [request, account, scope]);
   const history = usePages(read);
   const upcoming = usePages(readUpcoming);
   const now = Date.now() / 1000;
   const isUpcoming = (item: AccountEvent) => item.state !== 'COMPLETED' && (item.at >= now || item.state === 'ACTIVE');
-  const upcomingEvents = [...new Map([...history.items.filter(isUpcoming), ...upcoming.items].map(item => [item.id, item])).values()]
+  const isSelectedGame = (item: AccountEvent) => scope === 'all' || item.game === scope;
+  const historyItems = history.items.filter(isSelectedGame);
+  const upcomingEvents = [...new Map([...historyItems.filter(isUpcoming), ...upcoming.items.filter(isSelectedGame)].map(item => [item.id, item])).values()]
     .sort((a, b) => a.at - b.at);
-  const upcomingIds = new Set(upcomingEvents.map(item => item.id));
-  const recent = history.items.filter(item => !upcomingIds.has(item.id)).sort((a, b) => b.at - a.at);
+  const upcomingKeys = new Set(upcomingEvents.map(tournamentKey));
+  const recent = historyItems.filter(item => !upcomingKeys.has(tournamentKey(item))).sort((a, b) => b.at - a.at);
   async function refresh() {
     if (history.loading || upcoming.loading) return;
     await request.invalidate({ SmashcapesMyEvents: { slug: account.slug }, SmashcapesUpcoming: { slug: account.slug } });
@@ -95,29 +234,103 @@ export function MyEvents({ account, request, openEvent, active }: { active: bool
 
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}>
-      <View style={styles.spaceBetween}>
-        <View style={styles.flex}>
-          <Text accessibilityRole="header" style={styles.profileTitle}>My events</Text>
-          <Text style={styles.muted}>Super Smash Bros. Ultimate</Text>
-        </View>
+      <View style={styles.wrap}>
+        <Dropdown label="Game" options={gameOptions} selected={scope} onChange={setScope} />
       </View>
-      <Panel title="Upcoming" detail="Your registered events">
-        {upcomingEvents.map(item => <EventCard key={item.id} item={item} open={() => openEvent(item.id)} />)}
+      <Panel title="Upcoming" detail="Tournaments you registered for">
+        <MyTournamentCards events={upcomingEvents} openTournament={openTournament} openEvent={openEvent} />
         {upcoming.loading && !upcomingEvents.length && <Text style={styles.muted}>Loading upcoming events…</Text>}
         {!!upcoming.error && <Text style={styles.lossText}>{upcoming.error}</Text>}
-        {!upcoming.loading && !upcoming.error && !upcomingEvents.length && <Text style={styles.muted}>No upcoming Ultimate registrations found.</Text>}
+        {!upcoming.loading && !upcoming.error && !upcomingEvents.length && <Text style={styles.muted}>No upcoming registrations found.</Text>}
         {upcoming.nextPage && !upcoming.loading && <Button label="More upcoming events" onPress={() => { void upcoming.more(); }} />}
       </Panel>
-      <Panel title="Past events">
-        {history.loading && !recent.length && <Text style={styles.muted}>Loading past events…</Text>}
-        {!!history.error && <Message title="Could not load event history" detail={history.error} action={history.reload} />}
-        {!history.loading && !history.error && !recent.length && <Text style={styles.muted}>No past Ultimate events found.</Text>}
-        {recent.map(item => <EventCard key={item.id} item={item} open={() => openEvent(item.id)} />)}
-        {history.nextPage && recent.length > 0 && <Button label={history.loading ? 'Loading…' : 'More past events'}
+      <Panel title="Past tournaments">
+        {history.loading && !recent.length && <Text style={styles.muted}>Loading past tournaments…</Text>}
+        {!!history.error && <Message title="Could not load tournament history" detail={history.error} action={history.reload} />}
+        {!history.loading && !history.error && !recent.length && <Text style={styles.muted}>No past tournaments found.</Text>}
+        <MyTournamentCards events={recent} openTournament={openTournament} openEvent={openEvent} />
+        {history.nextPage && <Button label={history.loading ? 'Loading…' : 'More past tournaments'}
           disabled={history.loading} onPress={() => { void history.more(); }} />}
       </Panel>
     </ScrollView>
   );
+}
+
+const tournamentKey = (event: AccountEvent) => event.tournamentId || event.tournamentSlug || `event-${event.id}`;
+
+function MyTournamentCards({ events, openTournament, openEvent }: Pick<EventsProps, 'openTournament' | 'openEvent'> & { events: AccountEvent[] }) {
+  const groups = new Map<string, AccountEvent[]>();
+  for (const event of events) {
+    const key = tournamentKey(event);
+    const group = groups.get(key);
+    if (group) group.push(event);
+    else groups.set(key, [event]);
+  }
+  return [...groups].map(([key, group]) => {
+    const [item] = group;
+    if (!item.tournamentId) return group.map(event => <EventCard key={event.id} item={event} open={() => openEvent(event.id, event.game)} />);
+    return <TournamentCard key={key} title={item.tournament || item.name} image={item.thumbnail}
+      gameKeys={[...new Set(group.map(event => event.game))]} open={() => openTournament(item.tournamentId)}
+      subtitle={[showDate(item.tournamentStarts || item.at), item.location || (item.online ? 'Online' : '')].filter(Boolean).join(' · ')}
+      detail={group.map(event => event.name).filter(Boolean).join(' · ')} />;
+  });
+}
+
+export function TournamentScreen({ id, request, openEvent, active }: Omit<EventsProps, 'account' | 'openTournament'> & { id: string }) {
+  const [data, setData] = useState<TournamentDetails>();
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setError('');
+    void readTournamentDetails(request, id).then(result => { if (current) setData(result); }).catch(cause => {
+      if (current) setError(cause instanceof Error ? cause.message : 'Tournament details are unavailable.');
+    });
+    return () => { current = false; };
+  }, [request, id, revision]);
+
+  const refresh = () => { void request.invalidate({ SmashcapesTournamentDetails: { id } }).then(() => setRevision(n => n + 1)); };
+  usePageRefresh(active, refresh);
+  if (!data) return <View style={styles.profileScroll}>{error
+    ? <Message title="Could not open this tournament" detail={error} action={refresh} />
+    : <Message title="Loading tournament" loading />}</View>;
+
+  const place = data.venue || data.location;
+  const address = data.coordinates?.join(',') || data.address || place;
+  const dates = [...new Set([data.at, data.ends].filter(Boolean).map(showDate))];
+  const longDescription = data.description.length > 320 || data.description.split('\n').length > 4;
+  return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}>
+    <View style={styles.hero}>
+      {!!data.banner && <RemoteArt uri={data.banner} width="100%" height={116} />}
+      <View style={styles.profileIdentity}>
+        {!!data.thumbnail && <RemoteArt uri={data.thumbnail} width={48} height={48} />}
+        <Text accessibilityRole="header" style={[local.eventTitle, styles.flex]}>{data.name}</Text>
+      </View>
+      <Text style={styles.muted}>{[dates.join(' – '), data.attendees ? count(data.attendees, 'attendee') : '',
+        data.registrationOpen ? 'Registration open' : ''].filter(Boolean).join(' · ')}</Text>
+      {data.online ? <Text style={styles.small}>Online tournament</Text> : !!address && <Pressable accessibilityRole="link"
+        accessibilityLabel={`Open ${data.address || place || 'tournament location'} in Google Maps`}
+        onPress={() => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`).catch(console.warn); }}>
+        {!!place && place !== data.address && <Text style={styles.small}>{place}</Text>}
+        <Text style={styles.accent}>{data.address || place || 'Google Maps'} ↗</Text>
+      </Pressable>}
+      {!!data.slug && <View style={styles.wrap}>
+        <Button label="start.gg ↗" onPress={() => startgg(data.slug)} />
+      </View>}
+      {!!error && <Text style={styles.lossText}>{error}</Text>}
+    </View>
+    {!!data.description && <Panel title="About the tournament">
+      <Text selectable style={styles.text} numberOfLines={longDescription && !expanded ? 3 : undefined}>{data.description}</Text>
+      {longDescription && <Button label={expanded ? 'Show less' : 'Show full description'} onPress={() => setExpanded(previous => !previous)} />}
+    </Panel>}
+    <Text accessibilityRole="header" style={styles.panelTitle}>Events</Text>
+    {Object.values(games).filter(game => data.events.some(item => games[item.game] === game)).map(game => <Panel key={game.id} title={game.name}>
+      {data.events.filter(item => games[item.game] === game).map(item =>
+        <EventCard key={item.id} item={item} withinTournament open={() => openEvent(item.id, item.game)} />)}
+    </Panel>)}
+    {!data.events.length && <Text style={styles.muted}>No events for the games supported by Smashcapes.</Text>}
+  </ScrollView>;
 }
 
 function AttendeeRow({ entry, openPlayer }: { entry: Attendee; openPlayer: (id: string) => void }) {
@@ -127,8 +340,8 @@ function AttendeeRow({ entry, openPlayer }: { entry: Attendee; openPlayer: (id: 
     <View style={[styles.flex, local.playerNames]}>
       {entry.players.length ? entry.players.map((player, index) => (
         player.id ? <Pressable key={`${player.id}-${index}`} accessibilityRole="button" onPress={() => openPlayer(player.id)}>
-          <Text style={[styles.rowTitle, styles.accent]}>{player.tag} ›</Text>
-        </Pressable> : <Text key={index} style={styles.rowTitle}>{player.tag}</Text>
+          <PlayerName tag={player.tag} prefix={player.prefix} style={[styles.rowTitle, styles.accent]} suffix=" ›" />
+        </Pressable> : <PlayerName key={index} tag={player.tag} prefix={player.prefix} />
       )) : <Text style={styles.rowTitle}>{entry.name}</Text>}
       {!!extras && <Text style={styles.small}>{extras}</Text>}
     </View>
@@ -165,8 +378,8 @@ function Slot({ slot, winner, related, openPlayer }: {
     onPress={() => { if (player?.id) openPlayer(player.id); }}
     style={({ pressed }) => [local.slot, won && local.winSlot, pressed && styles.pressed]}>
     {slot.seed != null && <Text accessibilityLabel={`Seed ${slot.seed}`} style={local.seed}>{slot.seed}</Text>}
-    <Text style={[styles.flex, local.slotName, !slot.entrant && local.placeholderName, won && local.winnerName]}
-      numberOfLines={1}>{title}</Text>
+    <PlayerName tag={title} prefix={slot.entrant?.players.length === 1 ? player?.prefix : undefined}
+      style={[styles.flex, local.slotName, !slot.entrant && local.placeholderName, won && local.winnerName]} numberOfLines={1} />
     {!!slot.character && <FighterArt name={slot.character} size={18} framed={false} />}
     {!!score && <Text style={[local.slotScore, won && local.winnerScore]}>{score}</Text>}
   </Pressable>;
@@ -401,6 +614,12 @@ function useEvent(id: string, request: CachedRequest) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: undefined });
 
+function ResultNames({ entry }: { entry: Attendee }) {
+  return entry.players.length ? entry.players.map((player, index) =>
+    <PlayerName key={`${player.id}-${index}`} tag={player.tag} prefix={player.prefix} numberOfLines={2} />
+  ) : <Text style={styles.rowTitle} numberOfLines={2}>{entry.name}</Text>;
+}
+
 function Results({ request, id, revision, openPlayer }: {
   request: CachedRequest; id: string; revision: number; openPlayer: (id: string) => void;
 }) {
@@ -429,7 +648,7 @@ function Results({ request, id, revision, openPlayer }: {
           <Text style={styles.accent}>#{item.placement}</Text>
           {fighter ? <FighterArt name={fighter} size={72} variant="portrait" /> :
             <RemoteArt uri={item.avatar || player?.avatar} width={72} height={72} />}
-          <Text style={styles.rowTitle} numberOfLines={2}>{player?.tag || item.name}</Text>
+          <ResultNames entry={item} />
         </Pressable>;
       })}
     </View>
@@ -441,7 +660,7 @@ function Results({ request, id, revision, openPlayer }: {
         <Text style={local.seedNumber}>#{item.placement}</Text>
         {fighter ? <FighterArt name={fighter} size={30} variant="stock" framed={false} /> :
           <RemoteArt uri={item.avatar || player?.avatar} width={30} height={30} round />}
-        <Text style={styles.rowTitle}>{player?.tag || item.name}</Text>
+        <View style={styles.flex}><ResultNames entry={item} /></View>
       </Pressable>;
     })}
     {nextPage && !!items.length && <Button label={loading ? 'Loading…' : 'More results'} disabled={loading} onPress={() => { void more(); }} />}
@@ -489,9 +708,9 @@ export function BracketViewer({ id, active, request, openPlayer, openSet, initia
   </View>;
 }
 
-export function EventScreen({ id, request, openPlayer, openBracket, openSet, openScout, active, account }: EventRoute & {
+export function EventScreen({ id, request, openPlayer, openBracket, openSet, openScout, openTournament, active, account }: EventRoute & {
   account: Account; openBracket: (id: string, pool?: string) => void;
-  openSet: (id: string) => void; openScout: (id: string) => void;
+  openSet: (id: string) => void; openScout: (id: string) => void; openTournament: (id: string) => void;
 }) {
   const { event, phase, setPhase, error, retry, reload } = useEvent(id, request);
   const [tab, setTab] = useState<typeof tabs[number]['value']>('details');
@@ -528,8 +747,10 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
         <View style={styles.profileIdentity}>
           <RemoteArt uri={event.thumbnail} width={48} height={48} />
           <View style={styles.flex}>
-            <Text accessibilityRole="header" style={local.eventTitle}>{event.tournament || event.name}</Text>
-            <Text style={styles.muted}>{event.name}</Text>
+            <Text accessibilityRole="header" style={local.eventTitle}>{event.name || event.tournament}</Text>
+            {!!event.tournament && (event.tournamentId ? <Pressable accessibilityRole="link" onPress={() => openTournament(event.tournamentId)}>
+              <Text style={styles.accent}>{event.tournament} ›</Text>
+            </Pressable> : <Text style={styles.muted}>{event.tournament}</Text>)}
           </View>
         </View>
         <Text style={styles.small}>{[eventStatus[event.state], showDate(event.at), count(event.entrants, 'entrant')].filter(Boolean).join(' · ')}</Text>
@@ -538,7 +759,7 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
           <Text style={styles.accent}>{event.address || place || 'Google Maps'} ↗</Text>
         </Pressable> : event.online && <Text style={styles.small}>Online event</Text>}
         <View style={styles.wrap}>
-          <SaveButton item={{ id, title: event.tournament || event.name, detail: event.name, image: event.thumbnail, kind: 'event' }} />
+          <SaveButton item={{ id, title: event.tournament || event.name, detail: event.name, image: event.thumbnail, kind: 'event', game: event.game }} />
           {!!event.phases.length && <Button label="Open bracket" onPress={() => openBracket(id)} />}
           {!!event.slug && <Button label="start.gg ↗" onPress={() => startgg(event.slug)} />}
           {/^tournament\/[\w/-]+$/i.test(event.slug) && <Button label="Share" onPress={() => {
@@ -552,11 +773,12 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
         openScout={openScout} openSet={openSet} openPool={poolId => openBracket(id, poolId)} />}
       {tab === 'details' && event.state === 'COMPLETED' && <Results request={request} id={id} revision={retry} openPlayer={openPlayer} />}
       {tab === 'details' && <Panel title="Event details">
-        <Text style={styles.muted}>Super Smash Bros. Ultimate</Text>
+        <GameLogo game={event.game} />
         {!!event.eventStarts && <Text style={styles.text}>Event starts {fullDate.format(event.eventStarts * 1000)}</Text>}
         {!!event.tournamentStarts && event.tournamentStarts !== event.eventStarts &&
           <Text style={styles.small}>Tournament starts {fullDate.format(event.tournamentStarts * 1000)}</Text>}
         {event.phases.map(item => <Text key={item.id} style={styles.small}>{item.name}{item.type ? ` · ${item.type.toLowerCase().replace(/_/g, ' ')}` : ''}</Text>)}
+        {!!event.description && <Text selectable style={styles.text}>{event.description}</Text>}
         <View style={styles.wrap}>
           <Button label="View attendees" onPress={() => setTab('attendees')} />
         </View>
@@ -572,12 +794,15 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
 }
 
 const local = StyleSheet.create({
+  hidden: { display: 'none' },
   eventTitle: { color: theme.text, fontSize: 26, lineHeight: 30, letterSpacing: -.45, fontWeight: '800' },
   eventCard: { backgroundColor: theme.window, borderColor: theme.border, borderWidth: 1, borderRadius: 8,
     flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   attendee: { minHeight: 50, paddingVertical: 6, borderBottomWidth: 1, borderColor: theme.border,
     flexDirection: 'row', alignItems: 'center', gap: 11 },
   playerNames: { gap: 4 },
+  eventGameBadge: { position: 'absolute', right: 0, bottom: 0, padding: 2, borderTopLeftRadius: 4,
+    borderBottomRightRadius: 4, backgroundColor: theme.inset },
   eventPlaceholder: { width: 62, height: 62, borderRadius: 8, borderWidth: 1, borderColor: theme.border,
     backgroundColor: theme.selection, alignItems: 'center', justifyContent: 'center' },
   band: { position: 'absolute', left: 24, color: theme.accent, fontSize: 14, fontWeight: '700' },

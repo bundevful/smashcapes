@@ -107,3 +107,86 @@ test('keeps vertical space for directly seeded matches in the next round', () =>
   assert.ok(y('D') < y('E') && y('E') < y('F'));
   assert.ok(y('B') - y('A') > y('C') - y('B'));
 });
+
+test('loads a combined event schedule with game IDs and filters Melee doubles', async () => {
+  const { readMyEvents, readEventDetails, readSetDetails } = await import('../shared/account-data.mjs');
+  const ultimate = { id: 9, name: 'Ultimate Singles', videogame: { id: 1386 } };
+  const melee = { id: 10, name: 'Melee Singles', videogame: { id: 1 }, phases: [] };
+  const rivals = { ...melee, id: 13, name: 'Rivals II Singles', videogame: { id: 53945 } };
+  const doubles = { ...melee, id: 11, name: 'Melee Doubles', teamRosterSize: { maxPlayers: 2 } };
+  const unsupported = { id: 12, name: 'Another game', videogame: { id: 3 } };
+  const accountEvents = async query => {
+    assert.match(query, /videogameId: \[1386, 1, 53945\]/);
+    return { user: { events: { nodes: [ultimate, melee, rivals, doubles, unsupported], pageInfo: { totalPages: 1 } } } };
+  };
+  assert.deepEqual((await readMyEvents(accountEvents, 'user/sample', 1, 'all')).items.map(item => [item.id, item.game]),
+    [['9', 'ssbu'], ['10', 'melee'], ['13', 'roa2']]);
+  const details = await readEventDetails(async query => {
+    assert.match(query, /rulesMarkdown matchRulesMarkdown/);
+    return { event: { ...melee, rulesMarkdown: '  Bring a controller.  ' } };
+  }, '10');
+  assert.equal(details.game, 'melee');
+  assert.equal(details.description, 'Bring a controller.');
+  const fallback = await readEventDetails(async () => ({ event: { ...melee, matchRulesMarkdown: 'Match rules.' } }), '10');
+  assert.equal(fallback.description, 'Match rules.');
+  assert.equal((await readSetDetails(async () => ({ set: { id: 22, event: melee } }), '22')).game, 'melee');
+  await assert.rejects(readEventDetails(async () => ({ event: unsupported }), '12'), /unavailable/);
+});
+
+test('discovers each nearby tournament once and keeps all its qualifying games', async () => {
+  const { discoverTournaments } = await import('../shared/account-data.mjs');
+  const upcoming = { id: 13, name: 'Melee Singles', videogame: { id: 1 }, state: 'CREATED' };
+  const page = await discoverTournaments(async (query, variables) => {
+    assert.match(query, /upcoming: true, publiclySearchable: true, videogameIds: \[1\]/);
+    assert.deepEqual(variables, { page: 2, coordinates: '-33.45,-70.67', radius: '100km' });
+    return { tournaments: { pageInfo: { totalPages: 3 }, nodes: [{ id: 100, name: 'Local tournament', city: 'Santiago',
+      isRegistrationOpen: true, lat: -33.45, lng: -70.67, events: [upcoming,
+        { ...upcoming, id: 14, isOnline: true, videogame: { id: 53945 } },
+        { ...upcoming, id: 15, state: 'COMPLETED' }, { ...upcoming, id: 16, videogame: { id: 1386 } },
+        { ...upcoming, id: 17, name: 'Melee Side Event' }] }] } };
+  }, 2, 'melee', { nearby: { coordinates: [-33.45, -70.67], radius: 100 } });
+  assert.equal(page.nextPage, 3);
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].name, 'Local tournament');
+  assert.deepEqual(page.items[0].games, ['ssbu', 'melee']);
+  assert.equal(page.items[0].distanceKm, 0);
+  assert.equal(page.items[0].registrationOpen, true);
+});
+
+test('loads tournament rules and all supported child events including side brackets', async () => {
+  const { readTournamentDetails } = await import('../shared/account-data.mjs');
+  const tournament = await readTournamentDetails(async (query, variables) => {
+    assert.match(query, /tournament\(id: \$id\)/);
+    assert.equal(variables.id, '100');
+    return { tournament: { id: 100, name: 'Local tournament', rules: '  Tournament description.  ', events: [
+      { id: 1, name: 'Melee Singles', videogame: { id: 1 } },
+      { id: 2, name: 'Resurrection!', videogame: { id: 1386 } },
+      { id: 3, name: 'Ultimate Singles', videogame: { id: 1386 } },
+      { id: 4, name: 'Rivals II Doubles', videogame: { id: 53945 }, teamRosterSize: { maxPlayers: 2 } },
+    ] } };
+  }, '100');
+  assert.equal(tournament.description, 'Tournament description.');
+  assert.deepEqual(tournament.events.map(event => [event.tournamentId, event.game, event.name]), [
+    ['100', 'melee', 'Melee Singles'], ['100', 'ssbu', 'Resurrection!'], ['100', 'ssbu', 'Ultimate Singles'],
+    ['100', 'roa2', 'Rivals II Doubles'],
+  ]);
+});
+
+test('attendees and results carry separate team prefixes and tournament tags', async () => {
+  const { readAttendees, readEventResults } = await import('../shared/account-data.mjs');
+  const players = [
+    { gamerTag: 'LocalTag', prefix: 'Local', player: { id: 1, gamerTag: 'CurrentTag', prefix: 'Current' } },
+    { gamerTag: 'FreeAgent', prefix: '', player: { id: 2, prefix: 'JoinedLater' } },
+    { gamerTag: 'Fallback', player: { id: 3, prefix: 'Current' } },
+  ];
+  const entry = { id: 17, name: 'Doubles Team', participants: players };
+  const attendees = await readAttendees(async query => {
+    assert.match(query, /participants\s*\{\s*gamerTag prefix player/);
+    return { event: { videogame: { id: 1386 }, entrants: { nodes: [entry] } } };
+  }, '1');
+  const results = await readEventResults(async () => ({ event: { videogame: { id: 1386 },
+    standings: { nodes: [{ placement: 1, entrant: entry }] } } }), '1');
+  const names = ({ items: [item] }) => item.players.map(({ tag, prefix }) => [tag, prefix]);
+  assert.deepEqual(names(attendees), [['LocalTag', 'Local'], ['FreeAgent', ''], ['Fallback', 'Current']]);
+  assert.deepEqual(names(results), names(attendees));
+});

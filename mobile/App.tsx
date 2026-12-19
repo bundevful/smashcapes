@@ -5,10 +5,13 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import appConfig from '../app.json';
+import { defaultGame, games, isGame } from '../shared/games.mjs';
+import type { GameKey } from '../shared/games.mjs';
+import { GameContext, GameLogo } from './game';
 import { beginConnection, createAccountRequest, hasOAuthGateway, pollConnection } from './account';
 import { persistCredentials, restoreCredentials } from './credentials';
 import type { Credentials } from './credentials';
-import { BracketViewer, EventScreen, MyEvents } from './event-screens';
+import { BracketViewer, EventScreen, TournamentScreen, TournamentsScreen } from './event-screens';
 import { ProfileScreen } from './profile-screen';
 import { CompareScreen } from './profile-insights';
 import { SavedProvider, SavedScreen } from './saved';
@@ -28,10 +31,13 @@ import { defaultSecondaryThreshold } from '../shared/character-roles.mjs';
 
 type Link = { account: Account; request: CachedRequest };
 type Section = 'profile' | 'events' | 'fighters' | 'tier-lists' | 'saved';
-type Destination = { type: 'player' | 'scout' | 'event' | 'bracket' | 'set' | 'compare' | 'fighter' |
-  'tier-list' | 'fighter-publications' | 'matchup-chart' | 'publication'; id: string; pool?: string };
+type Destination = { type: 'player' | 'scout' | 'tournament' | 'event' | 'bracket' | 'set' | 'compare' | 'fighter' |
+  'tier-list' | 'fighter-publications' | 'matchup-chart' | 'publication'; id: string; game: GameKey; pool?: string };
 
 const thresholds = ['5', '10', '15', '20', '25'].map(value => ({ value, label: `${value}%` }));
+const headerHeight = 50;
+const bracketHeaderHeight = 46;
+const headerButtonSize = 40;
 const appIcon = require('./assets/brand/icon.png');
 
 function Welcome({ accept, loading, error, retry, discard }: {
@@ -101,7 +107,7 @@ function Welcome({ accept, loading, error, retry, discard }: {
       <View style={local.welcome}>
         <Image accessible={false} source={appIcon} style={local.welcomeIcon} />
         <Text accessibilityRole="header" style={styles.profileTitle}>Smashcapes</Text>
-        <Text style={styles.muted}>Connect start.gg to sync your Ultimate profile and tournaments.</Text>
+        <Text style={styles.muted}>Connect start.gg to sync your profile and tournaments.</Text>
         {loading ? <Message title="Syncing your account" loading /> : <>
           <Button label="Connect with start.gg" disabled={!hasOAuthGateway || !!working} onPress={() => { void connect(); }} />
           {!hasOAuthGateway && <Text style={styles.small}>Browser sign-in becomes available when the Smashcapes authorization service is configured.</Text>}
@@ -125,12 +131,13 @@ function Welcome({ accept, loading, error, retry, discard }: {
   );
 }
 
-function NavigationDrawer({ drawer, selected, change }: {
+function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
   drawer: ReturnType<typeof useNavigationDrawer>; selected: Section; change: (section: Section) => void;
+  game: GameKey; changeGame: (game: GameKey) => void;
 }) {
   const { width, progress, visible, close } = drawer;
   const items: { id: Section; title: string }[] = [
-    { id: 'profile', title: 'My profile' }, { id: 'events', title: 'My events' },
+    { id: 'profile', title: 'Profile' }, { id: 'events', title: 'Tournaments' },
     { id: 'fighters', title: 'Fighters' }, { id: 'tier-lists', title: 'Tier Lists' }, { id: 'saved', title: 'Saved' },
   ];
   return (
@@ -143,12 +150,20 @@ function NavigationDrawer({ drawer, selected, change }: {
           transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] }]}>
         <View style={local.drawerHeader}>
           <Text accessibilityRole="header" style={styles.rowTitle}>Menu</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close navigation" focusable={visible} onPress={() => close()}
+          <Pressable accessibilityRole="button" accessibilityLabel="Close navigation" hitSlop={2} focusable={visible} onPress={() => close()}
             style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
             <Text accessible={false} style={local.closeGlyph}>×</Text>
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={local.drawerItems}>
+          <View style={local.gamePicker} accessibilityLabel="Choose game">
+            {(Object.keys(games) as GameKey[]).map(option => <Pressable key={option} focusable={visible} accessibilityRole="radio"
+              accessibilityLabel={games[option].label} accessibilityState={{ checked: option === game }}
+              onPress={() => close(() => changeGame(option))}
+              style={({ pressed }) => [local.gameOption, option === game && local.activeGameOption, pressed && styles.pressed]}>
+              <GameLogo game={option} width={Math.min(87, (width - 26) / Object.keys(games).length - 8)} height={30} decorative />
+            </Pressable>)}
+          </View>
           {items.map(item => {
             const active = item.id === selected;
             const color = active ? theme.accent : theme.muted;
@@ -178,18 +193,25 @@ function NavigationDrawer({ drawer, selected, change }: {
 function Workspace({ link, disconnect }: { link: Link; disconnect: () => void }) {
   const insets = useSafeAreaInsets();
   const [section, setSection] = useState<Section>('profile');
+  const [selectedGame, setGame] = useState<GameKey | null>(null);
+  const game = selectedGame ?? defaultGame;
   const [stack, setStack] = useState<Destination[]>([]);
   const [menu, setMenu] = useState(false);
   const [settings, setSettings] = useState(false);
   const [threshold, setThreshold] = useState(defaultSecondaryThreshold);
   const refresh = useRef<(() => void) | null>(null);
   const preferenceWrites = useRef(Promise.resolve());
+  const gameWrites = useRef(Promise.resolve());
+  const changedGame = useRef(false);
   const navigate = useCallback((next: Section) => {
     setSection(next);
     setStack([]);
   }, []);
   useEffect(() => {
     let current = true;
+    void readCacheFile('active-game').then(saved => {
+      if (current && !changedGame.current) setGame(isGame(saved) ? saved : defaultGame);
+    }).catch(() => { if (current && !changedGame.current) setGame(defaultGame); });
     void readCacheFile('preferences').then(saved => {
       if (current && saved && thresholds.some(option => option.value === saved)) setThreshold(Number(saved));
     }).catch(() => {});
@@ -201,19 +223,38 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
     preferenceWrites.current = preferenceWrites.current.then(() => writeCacheFile('preferences', value)).catch(() => {});
   }
 
+  function selectGame(next: GameKey) {
+    changedGame.current = true;
+    setGame(next);
+    setStack(items => {
+      const current = items.at(-1);
+      if (current?.type === 'player' || current?.type === 'scout') {
+        return current.game === next ? items : [...items.slice(0, -1), { ...current, game: next }];
+      }
+      return [];
+    });
+    gameWrites.current = gameWrites.current.then(() => writeCacheFile('active-game', next)).catch(() => {});
+  }
+
   const current = stack.at(-1);
+  const activeGame = current?.game ?? game;
   const catalog = useFighterCatalog(section === 'tier-lists' || current?.type === 'fighter' ||
-    current?.type === 'tier-list' || current?.type === 'fighter-publications' || current?.type === 'matchup-chart' || current?.type === 'publication');
+    current?.type === 'tier-list' || current?.type === 'fighter-publications' || current?.type === 'matchup-chart' || current?.type === 'publication', activeGame);
   const viewingBracket = current?.type === 'bracket';
-  const drawer = useNavigationDrawer(!viewingBracket, insets.top);
+  const drawer = useNavigationDrawer(!viewingBracket, insets.top + headerHeight);
   const back = () => setStack(previous => previous.slice(0, -1));
-  const push = (type: Destination['type'], id: string, pool?: string) => {
-    if (type === 'fighter' || type === 'fighter-publications' ? fighterId(id) !== id :
+  const push = (type: Destination['type'], id: string, pool?: string, destinationGame: GameKey = activeGame) => {
+    if (type === 'fighter' || type === 'fighter-publications' ? fighterId(id, destinationGame) !== id :
       type === 'tier-list' || type === 'matchup-chart' || type === 'publication' ? !/^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) : !/^\d{1,18}$/.test(id)) return;
-    setStack(items => items.at(-1)?.type === type && items.at(-1)?.id === id && items.at(-1)?.pool === pool ? items : [...items, { type, id, pool }]);
+    setStack(items => items.at(-1)?.type === type && items.at(-1)?.id === id && items.at(-1)?.pool === pool && items.at(-1)?.game === destinationGame ? items : [...items, { type, id, pool, game: destinationGame }]);
   };
   const openPlayer = (id: string) => push('player', id);
-  const openEvent = (id: string) => push('event', id);
+  const openEvent = (id: string, eventGame?: GameKey) => push('event', id, undefined, eventGame);
+  const openTournament = (id: string) => {
+    const parent = stack.at(-2);
+    if (parent?.type === 'tournament' && parent.id === id) back();
+    else push('tournament', id);
+  };
   const openBracket = (id: string, pool?: string) => push('bracket', id, pool);
   const openSet = (id: string) => push('set', id);
   const openScout = (id: string) => push('scout', id);
@@ -224,17 +265,18 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
     push(type === 'tier-list' || type === 'matchup-chart' ? type : 'publication', id);
   const viewer = link.account.player;
 
-  function profile(id: string, active: boolean, scout = false) {
+  function profile(id: string, active: boolean, initialTab?: 'Scout') {
     return <ProfileScreen active={active} threshold={threshold} key={id} id={id} request={link.request}
-      viewerId={viewer?.id} scout={scout} openPlayer={openPlayer} openEvent={openEvent} openSet={openSet} openCompare={openCompare}
+      viewerId={viewer?.id} initialTab={initialTab} openPlayer={openPlayer} openEvent={openEvent} openSet={openSet} openCompare={openCompare}
       openFighter={openFighter} />;
   }
 
   function screen(item: Destination, active: boolean) {
     const route = { active, id: item.id, request: link.request };
     switch (item.type) {
+      case 'tournament': return <TournamentScreen {...route} openEvent={openEvent} />;
       case 'event': return <EventScreen {...route} account={link.account} openPlayer={openPlayer} openBracket={openBracket}
-        openScout={openScout} openSet={openSet} />;
+        openScout={openScout} openSet={openSet} openTournament={openTournament} />;
       case 'bracket': return <BracketViewer {...route} initialPool={item.pool} openPlayer={openPlayer} openSet={openSet} />;
       case 'set': return <SetScreen {...route} openPlayer={openPlayer} openEvent={openEvent} />;
       case 'compare': return <CompareScreen {...route} viewer={viewer} openEvent={openEvent} openSet={openSet} />;
@@ -244,8 +286,8 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
       case 'matchup-chart':
       case 'publication': return <FighterTierScreen {...route} catalog={catalog} openFighter={openFighter} type={item.type} />;
       case 'fighter-publications': return <TierListsScreen active={active} catalog={catalog} initialFighter={item.id} openPublication={openPublication} />;
-      case 'player':
-      case 'scout': return profile(item.id, active, item.type === 'scout');
+      case 'player': return profile(item.id, active);
+      case 'scout': return profile(item.id, active, 'Scout');
     }
   }
   useEffect(() => {
@@ -266,43 +308,46 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
           <View style={[local.header, viewingBracket && local.bracketHeader]}>
             <View style={local.headerActions}>
               <Pressable accessibilityRole="button" accessibilityLabel="Open navigation" accessibilityState={{ expanded: drawer.visible }}
-                onPressIn={drawer.open} onPress={drawer.open} style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
+                hitSlop={2} onPressIn={drawer.open} onPress={drawer.open} style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
                 {[0, 1, 2].map(line => <View key={line} style={local.menuLine} />)}
               </Pressable>
             </View>
             <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
               style={[styles.brandName, local.headerTitle]}>Smash<Text style={styles.accent}>capes</Text></Text>
             <View style={[local.headerActions, local.rightActions]}>
-              {current && <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={back}
+              {current && <Pressable accessibilityRole="button" accessibilityLabel="Go back" hitSlop={2} onPress={back}
                 style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
                 <View style={local.backGlyph} />
               </Pressable>}
-              <Pressable accessibilityRole="button" accessibilityLabel="More options" onPress={() => setMenu(true)}
+              <Pressable accessibilityRole="button" accessibilityLabel="More options" hitSlop={2} onPress={() => setMenu(true)}
                 style={({ pressed }) => [local.headerButton, pressed && styles.pressed]}>
                 {[0, 1, 2].map(dot => <View key={dot} style={local.dot} />)}
               </Pressable>
             </View>
           </View>
           <View style={styles.flex}>
-            <View style={current ? local.hidden : styles.flex}>
-              {section === 'events' ? <MyEvents active={!current} account={link.account} request={link.request} openEvent={openEvent} /> :
-                section === 'saved' ? <SavedScreen open={push} /> :
+            <View key={game} style={current ? local.hidden : styles.flex}>
+              <GameContext.Provider value={game}>
+              {selectedGame && (section === 'events' ? <TournamentsScreen active={!current} account={link.account} request={link.request}
+                openEvent={openEvent} openTournament={openTournament} /> :
+                section === 'saved' ? <SavedScreen open={(type, id, savedGame) => push(type, id, undefined, savedGame)} /> :
                   section === 'fighters' ? <FightersScreen openFighter={openFighter} /> :
                     section === 'tier-lists' ? <TierListsScreen active={!current} catalog={catalog} openPublication={openPublication} /> :
                   viewer ? profile(viewer.id, !current) :
-                    <Message title="Account connected" detail="This start.gg account has no linked player profile yet." />}
+                    <Message title="Account connected" detail="This start.gg account has no linked player profile yet." />)}
+              </GameContext.Provider>
             </View>
             {stack.map((item, index) => (
-              <View key={`${index}-${item.type}-${item.id}-${item.pool ?? ''}`} style={index === stack.length - 1 ? styles.flex : local.hidden}>
-                {screen(item, index === stack.length - 1)}
+              <View key={`${index}-${item.game}-${item.type}-${item.id}-${item.pool ?? ''}`} style={index === stack.length - 1 ? styles.flex : local.hidden}>
+                <GameContext.Provider value={item.game}>{screen(item, index === stack.length - 1)}</GameContext.Provider>
               </View>
             ))}
           </View>
         </View>
-        <NavigationDrawer drawer={drawer} selected={section} change={navigate} />
+        <NavigationDrawer drawer={drawer} selected={section} change={navigate} game={activeGame} changeGame={selectGame} />
         <Modal visible={menu} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent
           onRequestClose={() => setMenu(false)}>
-          <View style={[local.overlay, { paddingTop: insets.top + (viewingBracket ? 46 : 54), paddingRight: insets.right + 6 }]}>
+          <View style={[local.overlay, { paddingTop: insets.top + (viewingBracket ? bracketHeaderHeight : headerHeight), paddingRight: insets.right + 6 }]}>
             <Pressable accessibilityLabel="Close menu" onPress={() => setMenu(false)} style={StyleSheet.absoluteFill} />
             <View style={local.menu}>
               {!!refresh.current && <Pressable accessibilityRole="button" style={local.menuItem}
@@ -415,11 +460,15 @@ const local = StyleSheet.create({
   drawerOverlay: { alignItems: 'flex-start', zIndex: 10, overflow: 'hidden' },
   drawerBackdrop: { backgroundColor: '#10132099' },
   drawer: { flex: 1, backgroundColor: theme.window, borderRightWidth: 1, borderColor: theme.border },
-  drawerHeader: { flexDirection: 'row', minHeight: 54, paddingLeft: 20, paddingRight: 8, alignItems: 'center',
+  drawerHeader: { flexDirection: 'row', minHeight: headerHeight, paddingLeft: 20, paddingRight: 8, alignItems: 'center',
     justifyContent: 'space-between', borderBottomWidth: 1, borderColor: theme.border },
-  drawerItems: { padding: 10, gap: 4 },
+  drawerItems: { padding: 8, gap: 1 },
+  gamePicker: { flexDirection: 'row', gap: 5, marginBottom: 7 },
+  gameOption: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderRadius: 5, borderColor: theme.border, backgroundColor: theme.inset },
+  activeGameOption: { borderColor: theme.accent, backgroundColor: theme.button },
   drawerVersion: { paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderColor: theme.border },
-  drawerItem: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10,
+  drawerItem: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 9,
     borderLeftWidth: 3, borderLeftColor: 'transparent', borderRadius: 5 },
   activeDrawerItem: { borderLeftColor: theme.accent, backgroundColor: theme.button },
   drawerLabel: { fontSize: 16, fontWeight: '600' },
@@ -433,20 +482,20 @@ const local = StyleSheet.create({
   calendar: { width: 17, height: 16, marginVertical: 2, borderWidth: 1.5, borderRadius: 3, paddingTop: 3 },
   calendarLine: { height: 1.5 },
   hidden: { display: 'none' },
-  header: { minHeight: 54, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center',
+  header: { minHeight: headerHeight, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center',
     backgroundColor: theme.window, borderBottomWidth: 1, borderColor: theme.border },
-  bracketHeader: { minHeight: 46 },
-  headerActions: { width: 88, flexDirection: 'row', alignItems: 'center' },
+  bracketHeader: { minHeight: bracketHeaderHeight },
+  headerActions: { width: headerButtonSize * 2, flexDirection: 'row', alignItems: 'center' },
   rightActions: { justifyContent: 'flex-end' },
   headerTitle: { flex: 1, textAlign: 'center' },
-  headerButton: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', gap: 4, borderRadius: 5 },
+  headerButton: { width: headerButtonSize, height: headerButtonSize, justifyContent: 'center', alignItems: 'center', gap: 4, borderRadius: 5 },
   menuLine: { width: 18, height: 2, borderRadius: 1, backgroundColor: theme.text },
   backGlyph: { width: 10, height: 10, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: theme.text,
     transform: [{ rotate: '45deg' }] },
   dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: theme.text },
   overlay: { flex: 1, backgroundColor: '#10132044', alignItems: 'flex-end' },
   menu: { backgroundColor: theme.window, borderWidth: 1, borderColor: theme.border, borderRadius: 7, minWidth: 180 },
-  menuItem: { padding: 14, minHeight: 48 },
+  menuItem: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 42, justifyContent: 'center' },
   settingsOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#10132099', padding: 20 },
   settings: { width: '100%', maxWidth: 400 },
 });

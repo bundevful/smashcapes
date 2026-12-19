@@ -1,13 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { StyleProp, TextStyle } from 'react-native';
 import type { RecordLine } from './api';
 import { fighterArtwork } from './fighters';
+import { useGame } from './game';
 
 export const theme = {
   base: '#141722', window: '#1c2030', text: '#eef0fb', button: '#262c40', border: '#38415a',
   muted: '#a8b0c8', inset: '#1a1e2c', hover: '#2e364e', selection: '#254455',
   accent: '#75deed', positive: '#88e3ad', loss: '#f2a8b2',
 };
+const controlHeight = 36;
+const controlHitSlop = { top: 4, bottom: 4 };
 
 const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 export const showDate = (seconds: number) => seconds ? date.format(seconds * 1000) : '';
@@ -15,15 +19,26 @@ export const percent = (wins: number, total: number) => total ? `${(100 * wins /
 export const record = ({ wins, losses }: RecordLine) => `${wins}–${losses}`;
 export const count = (n: number, label: string) => `${n.toLocaleString()} ${label}${n === 1 ? '' : 's'}`;
 
+export function PlayerName({ tag, prefix, style, numberOfLines, suffix }: {
+  tag: string; prefix?: string; style?: StyleProp<TextStyle>; numberOfLines?: number; suffix?: string;
+}) {
+  const team = prefix?.trim();
+  return <Text style={style ?? styles.rowTitle} numberOfLines={numberOfLines}>
+    {!!team && <Text style={styles.playerPrefix}>{team}{' '}</Text>}{tag}{suffix}
+  </Text>;
+}
+
 export function startgg(path: string) {
   if (/^(user|tournament)\/[\w/-]+$/i.test(path)) {
     void Linking.openURL(`https://www.start.gg/${path}`).catch(error => console.warn(error));
   }
 }
 
-export function Button({ label, onPress, disabled = false }: { label: string; onPress: () => void; disabled?: boolean }) {
+export function Button({ label, onPress, disabled = false, role = 'button' }: {
+  label: string; onPress: () => void; disabled?: boolean; role?: 'button' | 'link';
+}) {
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole={role} accessibilityState={{ disabled }} hitSlop={controlHitSlop} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, pressed && styles.pressed, disabled && styles.disabled]}>
       <Text style={styles.text}>{label}</Text>
     </Pressable>
@@ -65,16 +80,17 @@ export function CategoryTabs<T extends string>({ options, selected, onChange, la
 }
 
 export function Dropdown<T extends string>({ options, selected, onChange, label }: {
-  options: readonly { value: T; label: string; icon?: React.ReactNode }[]; selected: T; onChange: (value: T) => void; label: string;
+  options: readonly { value: T; label: string; icon?: React.ReactNode; prefix?: string }[]; selected: T; onChange: (value: T) => void; label: string;
 }) {
   const [open, setOpen] = React.useState(false);
   const option = options.find(option => option.value === selected);
   const title = option?.label ?? label;
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel={title === label ? label : `${label}, ${title}`}
-      accessibilityState={{ expanded: open }} style={[styles.filter, !!option?.icon && styles.dropdownIconRow]} onPress={() => setOpen(true)}>
+    <Pressable accessibilityRole="button" accessibilityLabel={title === label ? label : `${label}, ${option?.prefix ? `${option.prefix} ` : ''}${title}`}
+      accessibilityState={{ expanded: open }} hitSlop={controlHitSlop} onPress={() => setOpen(true)}
+      style={({ pressed }) => [styles.filter, !!option?.icon && styles.dropdownIconRow, pressed && styles.pressed]}>
       {option?.icon}
-      <Text style={[styles.text, !!option?.icon && styles.dropdownIconText]}>{title}  ▾</Text>
+      <PlayerName tag={title} prefix={option?.prefix} style={[styles.text, !!option?.icon && styles.dropdownIconText]} suffix="  ▾" />
     </Pressable>
     <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
       <View style={styles.dropdownOverlay}>
@@ -85,9 +101,11 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
             {options.map(option => <Pressable key={option.value} accessibilityRole="radio"
               accessibilityState={{ checked: option.value === selected }}
               onPress={() => { onChange(option.value); setOpen(false); }}
-              style={[styles.dropdownItem, !!option.icon && styles.dropdownIconRow, option.value === selected && styles.activeButton]}>
+              style={({ pressed }) => [styles.dropdownItem, !!option.icon && styles.dropdownIconRow,
+                option.value === selected && styles.activeButton, pressed && styles.pressed]}>
               {option.icon}
-              <Text style={[option.value === selected ? styles.accent : styles.text, !!option.icon && styles.dropdownIconText]}>{option.label}</Text>
+              <PlayerName tag={option.label} prefix={option.prefix}
+                style={[option.value === selected ? styles.accent : styles.text, !!option.icon && styles.dropdownIconText]} />
             </Pressable>)}
           </ScrollView>
         </View>
@@ -132,8 +150,9 @@ export function RemoteArt({ uri, width, height, round = false, placeholder }: {
 }
 
 export function Avatar({ tag, large = false, uri, fighter }: { tag: string; large?: boolean; uri?: string; fighter?: string }) {
+  const game = useGame();
   const size = large ? 72 : 36;
-  return <RemoteArt uri={uri} width={size} height={size} round placeholder={fighter && fighterArtwork(fighter, 'stock') ? (
+  return <RemoteArt uri={uri} width={size} height={size} round placeholder={fighter && fighterArtwork(fighter, 'stock', game) ? (
     <FighterArt name={fighter} size={size} variant="stock" framed={false} />
   ) : (
     <View style={[styles.avatar, large && styles.avatarLarge]} accessibilityElementsHidden>
@@ -145,7 +164,8 @@ export function Avatar({ tag, large = false, uri, fighter }: { tag: string; larg
 export function FighterArt({ name, size, variant = size <= 40 ? 'stock' : 'portrait', framed = true }: {
   name: string; size: number; variant?: 'stock' | 'portrait'; framed?: boolean;
 }) {
-  const source = fighterArtwork(name, variant);
+  const game = useGame();
+  const source = fighterArtwork(name, variant, game);
   return source ? <Image accessible={false} source={source}
     style={[framed && styles.fighterArt, { width: size, height: size }]}
     resizeMode={variant === 'stock' ? 'contain' : 'cover'} /> : null;
@@ -200,15 +220,16 @@ export const styles = StyleSheet.create({
   profileTitle: { color: theme.text, fontSize: 33, lineHeight: 37, fontWeight: '800', letterSpacing: -1 },
   dropdownOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#080a11b8', padding: 24 },
   dropdown: { width: '100%', maxWidth: 380, backgroundColor: theme.window, borderColor: theme.border, borderWidth: 1, borderRadius: 8, padding: 12, gap: 8 },
-  dropdownItem: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 4 },
+  dropdownItem: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 4 },
   dropdownIconRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 6 },
   dropdownIconText: { flexShrink: 1, textAlign: 'left' },
   filters: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 9 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  filter: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 5, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.base },
+  filter: { minHeight: controlHeight, justifyContent: 'center', paddingHorizontal: 9, paddingVertical: 4,
+    borderRadius: 5, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.base },
   tabs: { flexGrow: 0, backgroundColor: theme.window, borderBottomWidth: 1, borderColor: theme.border },
   tabRow: { flexDirection: 'row' },
-  tab: { paddingHorizontal: 11, minHeight: 43, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
+  tab: { paddingHorizontal: 11, paddingVertical: 4, minHeight: 38, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
   activeTab: { backgroundColor: theme.button, borderBottomColor: theme.accent },
   sections: { gap: 15 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -229,6 +250,7 @@ export const styles = StyleSheet.create({
   fill: { backgroundColor: theme.accent, height: '100%', borderRadius: 4 },
   dataRow: { borderBottomWidth: 1, borderColor: theme.border, minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 6 },
   rowTitle: { color: theme.text, fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  playerPrefix: { color: theme.muted, fontWeight: '400' },
   placement: { minWidth: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.inset, paddingVertical: 5, borderRadius: 4 },
   outcome: { width: 27, textAlign: 'center', lineHeight: 25, borderRadius: 4, overflow: 'hidden', fontWeight: '800' },
   win: { color: theme.accent, backgroundColor: theme.selection },
@@ -242,7 +264,7 @@ export const styles = StyleSheet.create({
   number: { color: theme.text, fontVariant: ['tabular-nums'], fontWeight: '700' },
   rate: { color: theme.accent, textAlign: 'right', width: 62, fontVariant: ['tabular-nums'] },
   button: {
-    alignSelf: 'flex-start', justifyContent: 'center', minHeight: 40, paddingHorizontal: 10,
+    alignSelf: 'flex-start', justifyContent: 'center', minHeight: controlHeight, paddingHorizontal: 10, paddingVertical: 4,
     backgroundColor: theme.button, borderWidth: 1, borderColor: theme.border, borderRadius: 5,
   },
   activeButton: { backgroundColor: theme.selection, borderColor: '#4b9daf' },

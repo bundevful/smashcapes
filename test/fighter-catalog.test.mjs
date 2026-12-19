@@ -37,6 +37,15 @@ test('loads tier lists when the catalog has no matchup charts or fighter profile
   assert.deepEqual(catalog.fighterProfiles, []);
 });
 
+test('reads optional description and caption from a tier list document', () => {
+  assert.equal(readLibraryPublication(tierList, tierList).description, undefined);
+  const content = readLibraryPublication({ ...tierList, description: '  About the rankings\nSecond paragraph.  ',
+    caption: 'Reflects the July patch.' }, tierList);
+  assert.equal(content.description, 'About the rankings\nSecond paragraph.');
+  assert.equal(content.caption, 'Reflects the July patch.');
+  assert.throws(() => readLibraryPublication({ ...tierList, caption: 'x'.repeat(601) }, tierList), /Invalid catalog text/);
+});
+
 test('resolves explicitly grouped placements and preserves individual placements', () => {
   const membersOf = id => ({ aegis: ['pyra', 'mythra'], peach_daisy: ['peach', 'daisy'] })[id] ?? [id];
   assert.deepEqual(placementFor(tierList, 'daisy', membersOf), { id: 'peach_daisy', label: 'S-' });
@@ -127,4 +136,21 @@ test('validates a guide with text, custom tier entries and typed table cells', (
   assert.deepEqual(publication.blocks[2].rows[0], ['mario', null]);
   assert.throws(() => readLibraryPublication({ ...doc, id: 'another-guide' }, entry), /Publication ID/);
   assert.throws(() => readLibraryPublication({ ...doc, blocks: [{ ...blocks[2], rows: [['mario', '100%']] }] }, entry), /numeric table cell/);
+});
+
+test('Melee publications have scoped URLs and reject data for the wrong game', async () => {
+  const existing = { ...author, type: 'tier-board', id: 'fox-chart', game: 'melee', tiers: [{ label: '1', entries: ['Fox'] }] };
+  const index = {
+    schemaVersion: 1,
+    library: { schemaVersion: 1, categories: [{ id: 'rankings', label: 'Rankings' }],
+      entries: [{ ...existing, path: 'publications/fox.json', categoryIds: ['rankings'] }] },
+  };
+  const library = await fetchLibraryIndex(async url => {
+    assert.equal(new URL(url).pathname, '/melee/index.json');
+    return index;
+  }, 'melee');
+  const [entry] = library.entries;
+  assert.equal(new URL(libraryPublicationUrl(entry)).pathname, '/melee/publications/fox.json');
+  assert.equal(readLibraryPublication(existing, entry).blocks[0].tiers[0].entries[0].label, 'Fox');
+  assert.throws(() => readLibraryPublication({ ...existing, game: 'ssbu' }, entry), /Unsupported/);
 });

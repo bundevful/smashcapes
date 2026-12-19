@@ -91,7 +91,8 @@ export function deviceProfile(events, directory, id, period, venue) {
       const opponent = entrants.get(isA ? set.b : set.a);
       if (!opponent || opponent.playerId === id) continue;
       playedSets.push({
-        ...set, my_id: mine.id, is_a: isA, opponent: opponent.playerId, opponent_tag: opponent.tag, opponent_avatar: opponent.avatar,
+        ...set, my_id: mine.id, is_a: isA, opponent: opponent.playerId, opponent_tag: opponent.tag,
+        opponent_prefix: opponent.prefix, opponent_avatar: opponent.avatar,
         my_seed: mine.seed, opponent_seed: opponent.seed,
         a_score: set.scores[0], b_score: set.scores[1], event_id: event.id,
         tournament: event.tournament, event_name: event.name, event_slug: event.slug,

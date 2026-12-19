@@ -1,20 +1,42 @@
+import { defaultGame, gameForVideogame, games } from './games.mjs';
+import { isSinglesBracket } from './startgg.mjs';
 import { imagePair, pickImage } from './media.mjs';
 const identity = 'id name slug images { url type } player { id gamerTag prefix }';
-const eventInfo = `id name slug startAt state numEntrants isOnline
-  images { url type }
-  tournament { name slug city addrState countryCode venueName venueAddress lat lng startAt endAt images { url type } }`;
+const eventFields = `id name slug startAt state numEntrants isOnline
+  videogame { id } teamRosterSize { maxPlayers } images { url type }`;
+const tournamentFields = 'id name slug city addrState countryCode venueName venueAddress lat lng startAt endAt images { url type }';
+const tournamentMetadata = `${tournamentFields} isRegistrationOpen isOnline numAttendees`;
+const eventInfo = `${eventFields} tournament { ${tournamentFields} }`;
 const paged = 'pageInfo { totalPages }';
 const accountQuery = `query SmashcapesAccount { currentUser { ${identity} } }`;
-const eventsQuery = `query SmashcapesMyEvents($slug: String!, $page: Int!) {
-  user(slug: $slug) { events(query: { page: $page, perPage: 24, filter: { videogameId: [1386] } }) {
+const videogameIds = game => game === 'all' ? Object.values(games).map(value => value.id).join(', ') : games[game].id;
+const discoverQuery = (game, area) => `query SmashcapesDiscoverTournaments($page: Int!${area.nearby ? ', $coordinates: String!, $radius: String!' : area.country ? ', $country: String!' : ''}) {
+  tournaments(query: {page: $page, perPage: 16, sortBy: "startAt asc", filter: {
+    upcoming: true, publiclySearchable: true, videogameIds: [${videogameIds(game)}]
+    ${area.nearby ? 'location: {distanceFrom: $coordinates, distance: $radius}' : area.country ? 'countryCode: $country' : ''}
+  }}) {
+    ${paged} nodes {
+      ${tournamentMetadata}
+      events(filter: {videogameId: [${videogameIds('all')}]}) { state isOnline videogame { id } }
+    }
+  }
+}`;
+const tournamentQuery = `query SmashcapesTournamentDetails($id: ID!) {
+  tournament(id: $id) {
+    ${tournamentMetadata} rules
+    events(filter: {videogameId: [${videogameIds('all')}]}) { ${eventFields} }
+  }
+}`;
+const eventsQuery = game => `query SmashcapesMyEvents($slug: String!, $page: Int!) {
+  user(slug: $slug) { events(query: { page: $page, perPage: 24, filter: { videogameId: [${videogameIds(game)}] } }) {
     ${paged} nodes { ${eventInfo} }
   } }
 }`;
-const upcomingQuery = `query SmashcapesUpcoming($slug: String!, $user: ID!, $page: Int!) {
+const upcomingQuery = game => `query SmashcapesUpcoming($slug: String!, $user: ID!, $page: Int!) {
   user(slug: $slug) { tournaments(query: {page: $page, perPage: 12, sortBy: "startAt asc",
-      filter: {upcoming: true, videogameId: [1386]}}) {
+      filter: {upcoming: true, videogameId: [${videogameIds(game)}]}}) {
     ${paged} nodes {
-      events(filter: {videogameId: [1386]}) {
+      events(filter: {videogameId: [${videogameIds(game)}]}) {
         ${eventInfo} userEntrant(userId: $user) { id }
       }
     }
@@ -23,14 +45,14 @@ const upcomingQuery = `query SmashcapesUpcoming($slug: String!, $user: ID!, $pag
 const seedsQuery = `query SmashcapesPhaseSeeds($id: ID!, $page: Int!) {
   phase(id: $id) { seeds(query: {page: $page, perPage: 40}) {
     ${paged} nodes { id seedNum groupSeedNum phaseGroup { displayIdentifier }
-      entrant { id name initialSeedNum participants { gamerTag player { id gamerTag } user { images { url type } } images { url type } } }
+      entrant { id name initialSeedNum participants { gamerTag prefix player { id gamerTag prefix } user { images { url type } } images { url type } } }
     }
   } }
 }`;
 const detailQuery = `query SmashcapesEventDetails($id: ID!) {
   event(id: $id) {
     ${eventInfo}
-    videogame { id }
+    rulesMarkdown matchRulesMarkdown
     phases {
       id name bracketType
       phaseGroups(query: { page: 1, perPage: 24 }) { ${paged} nodes { id displayIdentifier } }
@@ -42,7 +64,7 @@ const poolsQuery = `query SmashcapesPools($id: ID!, $page: Int!) {
     ${paged} nodes { id displayIdentifier }
   } }
 }`;
-const participantFields = 'name id initialSeedNum participants { gamerTag player { id gamerTag } }';
+const participantFields = 'name id initialSeedNum participants { gamerTag prefix player { id gamerTag prefix } }';
 const attendeesQuery = `query SmashcapesAttendees($id: ID!, $page: Int!) {
   event(id: $id) {
     videogame { id }
@@ -134,19 +156,37 @@ function pageOf(connection, page, convert) {
   const total = connection.pageInfo?.totalPages;
   return { items: (connection.nodes ?? []).filter(Boolean).map(convert), nextPage: total > page ? page + 1 : null };
 }
-function eventSummary(event) {
+function visibleEvent(row, scope) {
+  if (!row) return false;
+  const game = row.videogame ? gameForVideogame(row.videogame.id) : scope === 'all' ? undefined : scope;
+  return !!game && (scope === 'all' || game === scope) && (game === defaultGame || isSinglesBracket(row));
+}
+
+function eventSummary(event, fallback = defaultGame) {
   const tournament = event.tournament ?? {};
   return {
+    game: gameForVideogame(event.videogame?.id) ?? fallback,
     id: id(event.id), name: text(event.name), slug: text(event.slug), state: text(event.state),
     at: event.startAt ?? tournament.startAt ?? 0, online: event.isOnline === true, entrants: event.numEntrants ?? 0,
     eventStarts: event.startAt ?? 0,
-    tournament: text(tournament.name), tournamentSlug: text(tournament.slug),
+    tournament: text(tournament.name), tournamentId: id(tournament.id), tournamentSlug: text(tournament.slug),
     venue: text(tournament.venueName),
     location: [tournament.city, tournament.addrState, tournament.countryCode].filter(Boolean).join(', '),
     address: text(tournament.venueAddress),
     coordinates: Number.isFinite(tournament.lat) && Number.isFinite(tournament.lng) ? [tournament.lat, tournament.lng] : null,
     ...imagePair(event),
     tournamentStarts: tournament.startAt ?? 0, tournamentEnds: tournament.endAt ?? 0,
+  };
+}
+function tournamentSummary(tournament) {
+  return {
+    id: id(tournament.id), name: text(tournament.name), slug: text(tournament.slug),
+    at: tournament.startAt ?? 0, ends: tournament.endAt ?? 0, online: tournament.isOnline === true,
+    attendees: tournament.numAttendees ?? 0, registrationOpen: tournament.isRegistrationOpen === true,
+    venue: text(tournament.venueName), address: text(tournament.venueAddress),
+    location: [tournament.city, tournament.addrState, tournament.countryCode].filter(Boolean).join(', '),
+    coordinates: Number.isFinite(tournament.lat) && Number.isFinite(tournament.lng) ? [tournament.lat, tournament.lng] : null,
+    ...imagePair(tournament),
   };
 }
 const pool = row => ({ id: id(row.id), identifier: text(row.displayIdentifier) || id(row.id) });
@@ -159,11 +199,15 @@ function entrant(row) {
   return {
     id: id(row.id), name: text(row.name), seed: row.initialSeedNum ?? null, placement: row.standing?.placement ?? null,
     avatar: participantAvatar(row.pictures?.[0] ?? row.participants?.[0]),
-    players: (row.participants ?? []).filter(Boolean).map((participant, index) => ({
-      id: id(participant.player?.id),
-      avatar: participantAvatar(row.pictures?.[index] ?? participant),
-      tag: text(participant.gamerTag) || text(participant.player?.gamerTag) || text(row.name),
-    })),
+    players: (row.participants ?? []).filter(Boolean).map((participant, index) => {
+      const tag = text(participant.gamerTag) || text(participant.player?.gamerTag);
+      return {
+        id: id(participant.player?.id),
+        avatar: participantAvatar(row.pictures?.[index] ?? participant),
+        tag: tag || text(row.name),
+        prefix: tag ? text(participant.prefix ?? participant.player?.prefix) : '',
+      };
+    }),
   };
 }
 
@@ -214,16 +258,57 @@ export async function readAccount(request) {
     } : null,
   };
 }
-export async function readMyEvents(request, slug, page = 1) {
-  const { user } = await request(eventsQuery, { slug, page });
+export async function readMyEvents(request, slug, page = 1, game = defaultGame) {
+  const { user } = await request(eventsQuery(game), { slug, page });
   if (!user) throw new Error('The linked start.gg account is unavailable.');
-  return pageOf(user.events, page, eventSummary);
+  const result = pageOf(user.events, page, row => row);
+  return { ...result, items: result.items.filter(row => visibleEvent(row, game)).map(row => eventSummary(row, game)) };
 }
-export async function readUpcomingEvents(request, account, page = 1) {
-  const { user } = await request(upcomingQuery, { slug: account.slug, user: account.id, page });
+
+function distanceKm(origin, destination) {
+  const radians = degrees => degrees * Math.PI / 180;
+  const [fromLat, fromLng] = origin;
+  const [toLat, toLng] = destination;
+  const a = Math.sin(radians(toLat - fromLat) / 2) ** 2 +
+    Math.cos(radians(fromLat)) * Math.cos(radians(toLat)) * Math.sin(radians(toLng - fromLng) / 2) ** 2;
+  return Math.round(12742 * Math.asin(Math.sqrt(Math.min(1, a))));
+}
+
+export async function discoverTournaments(request, page, game, area) {
+  const variables = { page };
+  if (area.nearby) {
+    variables.coordinates = area.nearby.coordinates.join(',');
+    variables.radius = `${area.nearby.radius}km`;
+  } else if (area.country) variables.country = area.country;
+  const { tournaments } = await request(discoverQuery(game, area), variables);
+  const result = pageOf(tournaments, page, tournament => {
+    const availableGames = new Set((tournament.events ?? [])
+      .filter(row => row && row.state !== 'COMPLETED' && !(area.nearby && row.isOnline))
+      .map(row => gameForVideogame(row.videogame?.id)));
+    const supportedGames = Object.keys(games).filter(key => availableGames.has(key));
+    if (!tournament.id || !supportedGames.length || (game !== 'all' && !availableGames.has(game))) return [];
+    const item = tournamentSummary(tournament);
+    return [{ ...item, games: supportedGames,
+      distanceKm: area.nearby && item.coordinates ? distanceKm(area.nearby.coordinates, item.coordinates) : undefined }];
+  });
+  return { items: result.items.flat(), nextPage: result.nextPage };
+}
+
+export async function readTournamentDetails(request, tournamentId) {
+  const { tournament } = await request(tournamentQuery, { id: tournamentId });
+  if (!tournament?.id) throw new Error('This start.gg tournament is unavailable.');
+  return {
+    ...tournamentSummary(tournament),
+    description: text(tournament.rules).trim(),
+    events: (tournament.events ?? []).filter(row => row?.id && gameForVideogame(row.videogame?.id))
+      .map(row => eventSummary({ ...row, tournament })).sort((a, b) => a.at - b.at),
+  };
+}
+export async function readUpcomingEvents(request, account, page = 1, game = defaultGame) {
+  const { user } = await request(upcomingQuery(game), { slug: account.slug, user: account.id, page });
   const result = pageOf(user?.tournaments, page, tournament => tournament.events ?? []);
   return {
-    items: result.items.flat().filter(row => row?.userEntrant?.id && row.state !== 'COMPLETED').map(eventSummary),
+    items: result.items.flat().filter(row => visibleEvent(row, game) && row.userEntrant?.id && row.state !== 'COMPLETED').map(row => eventSummary(row, game)),
     nextPage: result.nextPage,
   };
 }
@@ -239,9 +324,11 @@ export async function readPhaseSeeds(request, phaseId, page = 1) {
 
 export async function readEventDetails(request, eventId) {
   const { event } = await request(detailQuery, { id: eventId });
-  if (String(event?.videogame?.id) !== '1386') throw new Error('This Ultimate event is unavailable.');
+  if (!gameForVideogame(event?.videogame?.id)) throw new Error('This start.gg event is unavailable.');
   return {
     ...eventSummary(event),
+    description: [event.rulesMarkdown, event.matchRulesMarkdown]
+      .map(value => text(value).trim()).find(Boolean),
     phases: (event.phases ?? []).filter(Boolean).map(phase => ({
       id: id(phase.id), name: text(phase.name), type: text(phase.bracketType), pools: pageOf(phase.phaseGroups, 1, pool),
     })),
@@ -253,14 +340,14 @@ export async function readPools(request, phaseId, page) {
 }
 export async function readAttendees(request, eventId, page = 1) {
   const { event } = await request(attendeesQuery, { id: eventId, page });
-  if (String(event?.videogame?.id) !== '1386') throw new Error('This Ultimate event is unavailable.');
+  if (!gameForVideogame(event?.videogame?.id)) throw new Error('This start.gg event is unavailable.');
   return pageOf(event.entrants, page, entrant);
 }
 export async function readSetDetails(request, setId) {
   const { set } = await request(setDetailsQuery, { id: setId });
-  if (String(set?.event?.videogame?.id) !== '1386') throw new Error('This Ultimate set is unavailable.');
+  if (!gameForVideogame(set?.event?.videogame?.id)) throw new Error('This start.gg set is unavailable.');
   return {
-    ...match(set), eventId: id(set.event.id), eventName: text(set.event.name),
+    ...match(set), game: gameForVideogame(set.event.videogame.id), eventId: id(set.event.id), eventName: text(set.event.name),
     tournament: text(set.event.tournament?.name), score: text(set.displayScore), bestOf: set.bestOf ?? null,
     completedAt: set.completedAt ?? null, vod: text(set.vodUrl),
     games: (set.games ?? []).filter(Boolean).map((game, index) => ({
@@ -275,7 +362,7 @@ export async function readSetDetails(request, setId) {
 export async function readMyEntry(request, eventId, userId) {
   const { event } = await request(myEntryQuery, { id: eventId, user: userId });
   const entry = event?.userEntrant;
-  if (String(event?.videogame?.id) !== '1386' || !entry?.id) return null;
+  if (!gameForVideogame(event?.videogame?.id) || !entry?.id) return null;
   return {
     id: id(entry.id), seed: entry.initialSeedNum ?? null, placement: entry.standing?.placement ?? null,
     pools: (entry.seeds ?? []).flatMap(seed => seed?.phaseGroup?.id ? [
@@ -289,7 +376,7 @@ export async function readMyRun(request, eventId, entrantId, cancelled = () => f
   let page = 1;
   while (page && !cancelled()) {
     const { event } = await request(myRunQuery, { id: eventId, entrant: entrantId, page });
-    if (String(event?.videogame?.id) !== '1386') throw new Error('This Ultimate event is unavailable.');
+    if (!gameForVideogame(event?.videogame?.id)) throw new Error('This start.gg event is unavailable.');
     const result = pageOf(event.sets, page, row => ({
       ...match(row), completedAt: row.completedAt ?? null, score: text(row.displayScore),
       pool: row.phaseGroup ? pool(row.phaseGroup) : null,
@@ -308,7 +395,7 @@ export async function readMyRun(request, eventId, entrantId, cancelled = () => f
 
 export async function readEventResults(request, eventId, page = 1) {
   const { event } = await request(resultsQuery, { id: eventId, page });
-  if (String(event?.videogame?.id) !== '1386') throw new Error('These Ultimate results are unavailable.');
+  if (!gameForVideogame(event?.videogame?.id)) throw new Error('These start.gg results are unavailable.');
   const result = pageOf(event.standings, page, row =>
     row.entrant && row.placement > 0 ? { ...entrant(row.entrant), placement: row.placement } : null);
   return { ...result, items: result.items.filter(Boolean) };
@@ -355,7 +442,7 @@ export async function readLiveBracket(request, groupId, cancelled = () => false)
 
 export async function readBracket(request, groupId, page = 1, size = 12) {
   const { phaseGroup } = await request(bracketQuery, { id: groupId, page, size });
-  if (String(phaseGroup?.phase?.event?.videogame?.id) !== '1386') throw new Error('This Ultimate bracket is unavailable.');
+  if (!gameForVideogame(phaseGroup?.phase?.event?.videogame?.id)) throw new Error('This start.gg bracket is unavailable.');
   return pageOf(phaseGroup.sets, page, match);
 }
 

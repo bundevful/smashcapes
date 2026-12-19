@@ -3,9 +3,11 @@ import { Image, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text
 import type { FighterRecord } from './api';
 import { useLibraryPublication } from './fighter-catalog-cache';
 import type { FighterCatalogState } from './fighter-catalog-cache';
-import { catalogUrl, placementFor } from './fighter-catalog';
+import { libraryIndexUrl, placementFor } from './fighter-catalog';
 import type { GuideBlock, LibraryEntry, MatchupChart, PublicationType, TierList } from './fighter-catalog';
-import { fighterArtwork, fighterId, fighterMembers, fighterName, fighterNumber, fighterRoster, frameDataUrl, normalizeFighterName } from './fighters';
+import { fighterArtwork, fighterId, fighterMembers, fighterName, fighterNumber, fightersForGame, frameDataUrl, normalizeFighterName } from './fighters';
+import { GameLogo, useGame } from './game';
+import type { GameKey } from '../shared/games.mjs';
 import { usePageRefresh } from './page-refresh';
 import type { CachedRequest } from './query-cache';
 import { rosterRowArt } from './roster-row-art';
@@ -19,7 +21,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 const publishedDate = (value: string) => dateFormat.format(new Date(value + 'T00:00:00Z'));
 
 function StockGroup({ id, size = 30 }: { id: string; size?: number }) {
-  const stockIds = id === 'aegis' || id === 'pokemon_trainer' ? [id] : fighterMembers(id);
+  const game = useGame();
+  const stockIds = id === 'aegis' || id === 'pokemon_trainer' ? [id] : fighterMembers(id, game);
   return <View style={local.stockGroup}>
     {stockIds.map(stock => <FighterArt key={stock} name={stock} size={size} variant="stock" framed={false} />)}
   </View>;
@@ -28,19 +31,18 @@ function StockGroup({ id, size = 30 }: { id: string; size?: number }) {
 export function FighterLink({ name, size = 30, label, openFighter }: {
   name: string; size?: number; label?: string; openFighter: OpenFighter;
 }) {
-  const id = fighterId(name);
+  const game = useGame();
+  const id = fighterId(name, game);
   if (!id) return <FighterArt name={name} size={size} variant="stock" framed={false} />;
   return <Pressable accessibilityRole="link" accessibilityLabel={label ?? `Open ${fighterName(id)} fighter page`}
     onPress={() => openFighter(id)} hitSlop={5} style={({ pressed }) => pressed && styles.pressed}>
-    <StockGroup id={id} size={size} />
+    {game === 'ssbu' ? <StockGroup id={id} size={size} /> :
+      <FighterArt name={name} size={size} variant="stock" framed={false} />}
   </Pressable>;
 }
 
 function ExternalLink({ url, label }: { url: string; label: string }) {
-  return <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL(url).catch(console.warn); }}
-    style={({ pressed }) => [styles.button, pressed && styles.pressed]}>
-    <Text style={styles.text}>{label} ↗</Text>
-  </Pressable>;
+  return <Button role="link" label={`${label} ↗`} onPress={() => { void Linking.openURL(url).catch(console.warn); }} />;
 }
 
 function FighterScroll({ active, catalog, children }: {
@@ -55,10 +57,11 @@ function FighterScroll({ active, catalog, children }: {
 }
 
 function CatalogStatus({ catalog }: { catalog: FighterCatalogState }) {
+  const game = useGame();
   if (catalog.error) return <View style={styles.sections}>
     <Message title={catalog.data ? 'Showing the saved fighter catalog' : 'Could not load the fighter catalog'}
       detail={catalog.error} action={catalog.refresh} />
-    {!catalog.data && <ExternalLink url={catalogUrl} label="Open data source" />}
+    {!catalog.data && <ExternalLink url={libraryIndexUrl(game)} label="Open data source" />}
   </View>;
   if (catalog.loading && !catalog.data) return <Message title="Loading fighter catalog" loading />;
   return null;
@@ -67,10 +70,11 @@ function CatalogStatus({ catalog }: { catalog: FighterCatalogState }) {
 function FighterTile({ id, openFighter }: {
   id: string; openFighter: OpenFighter;
 }) {
-  const resolved = fighterId(id);
+  const game = useGame();
+  const resolved = fighterId(id, game);
   const name = fighterName(resolved ?? id);
   const content = <StockGroup id={resolved ?? id} size={29} />;
-  const style = [local.stockTile, resolved && fighterMembers(resolved).length > 1 && local.groupTile];
+  const style = [local.stockTile, resolved && fighterMembers(resolved, game).length > 1 && local.groupTile];
   return resolved ? <Pressable accessibilityRole="link" accessibilityLabel={name} onPress={() => openFighter(resolved)}
     style={({ pressed }) => [style, pressed && styles.pressed]}>{content}</Pressable> : <View accessible accessibilityLabel={name} style={style}>{content}</View>;
 }
@@ -78,6 +82,7 @@ function FighterTile({ id, openFighter }: {
 const rosterGap = 7;
 
 function Roster({ fighters, openFighter }: { fighters: string[]; openFighter: OpenFighter }) {
+  const game = useGame();
   const [width, setWidth] = useState(0);
   const columns = width >= 900 ? 3 : width >= 580 ? 2 : 1;
   const cardWidth = columns === 1 ? '100%' : Math.floor((width - (columns - 1) * rosterGap) / columns);
@@ -85,17 +90,18 @@ function Roster({ fighters, openFighter }: { fighters: string[]; openFighter: Op
   return <View style={local.roster} testID="fighter-roster" onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     {fighters.map(id => {
       const name = fighterName(id);
-      const number = fighterNumber(id);
+      const number = fighterNumber(id, game);
       const { emblem, portrait } = rosterRowArt(id);
-      return <Pressable key={id} accessibilityRole="link" accessibilityLabel={`${name}, No. ${number}`}
+      const crop = game === 'ssbu' ? portrait : undefined;
+      return <Pressable key={id} accessibilityRole="link" accessibilityLabel={number ? `${name}, No. ${number}` : name}
         onPress={() => openFighter(id)} style={({ pressed }) => [local.rosterRow, { width: cardWidth }, pressed && styles.pressed]}>
-        <Image accessible={false} source={portrait ?? fighterArtwork(id, 'portrait')}
-          resizeMode={portrait ? 'cover' : 'contain'}
-          style={[local.rosterPortrait, !portrait && local.rosterFullPortrait]} />
+        <Image accessible={false} source={crop ?? fighterArtwork(id, 'portrait', game)}
+          resizeMode={crop ? 'cover' : 'contain'}
+          style={[local.rosterPortrait, !crop && local.rosterFullPortrait]} />
         <View pointerEvents="none" style={local.rosterFade} />
         {!!emblem && <Image accessible={false} source={emblem} resizeMode="contain" style={local.rosterEmblem} />}
         <View style={local.rosterIdentity}>
-          <Text style={local.rosterNumber}>{number}</Text>
+          {!!number && <Text style={local.rosterNumber}>{number}</Text>}
           <Text style={local.rosterName}>{name}</Text>
         </View>
       </Pressable>;
@@ -118,37 +124,45 @@ function RatingRows({ rows, openFighter }: {
   </View>;
 }
 
-function Chart({ chart, openFighter }: { chart: MatchupChart; openFighter: OpenFighter }) {
+type PublicationNotes = { description?: string; caption?: string };
+
+function Chart({ chart, openFighter, description, caption }: PublicationNotes & { chart: MatchupChart; openFighter: OpenFighter }) {
+  const game = useGame();
   const detail = `${chart.author} · ${publishedDate(chart.publishedAt)}`;
   return <Panel title={chart.title} detail={detail}>
     <View style={styles.wrap}>
       <SaveButton label="Save matchup chart" item={{ id: chart.id, title: chart.title, detail, kind: 'matchup-chart' }} />
       {chart.sourceUrl && <ExternalLink url={chart.sourceUrl} label="Original chart" />}
     </View>
-    <Text style={styles.small}>Ratings from {fighterName(fighterId(chart.fighterId) ?? chart.fighterId)}’s perspective</Text>
+    {!!description && <Text style={styles.muted}>{description}</Text>}
+    <Text style={styles.small}>Ratings from {fighterName(fighterId(chart.fighterId, game) ?? chart.fighterId)}’s perspective</Text>
     <RatingRows rows={chart.ratings.map(rating => ({ label: rating.label, entries: rating.opponentIds }))} openFighter={openFighter} />
+    {!!caption && <Text style={styles.small}>{caption}</Text>}
   </Panel>;
 }
 
-function TierListView({ list, openFighter }: { list: TierList; openFighter: OpenFighter }) {
+function TierListView({ list, openFighter, description, caption }: PublicationNotes & { list: TierList; openFighter: OpenFighter }) {
   const detail = `${list.author} · ${publishedDate(list.publishedAt)}`;
   return <Panel title={list.title} detail={detail}>
     <View style={styles.wrap}>
       <SaveButton label="Save tier list" item={{ id: list.id, title: list.title, detail, kind: 'tier-list' }} />
       {list.sourceUrl && <ExternalLink url={list.sourceUrl} label="Original tier list" />}
     </View>
+    {!!description && <Text style={styles.muted}>{description}</Text>}
     {list.orderedWithinTiers && <Text style={styles.small}>Fighters are ordered within each tier.</Text>}
     <RatingRows rows={list.tiers} openFighter={openFighter} />
+    {!!caption && <Text style={styles.small}>{caption}</Text>}
   </Panel>;
 }
 
 export function FightersScreen({ openFighter }: { openFighter: OpenFighter }) {
+  const game = useGame();
   const [search, setSearch] = useState('');
   const term = normalizeFighterName(search);
-  const alias = term ? fighterId(search) : undefined;
-  const fighters = fighterRoster.filter(id => id === alias || id.includes(term) || normalizeFighterName(fighterName(id)).includes(term));
+  const alias = term ? fighterId(search, game) : undefined;
+  const fighters = fightersForGame(game).filter(id => id === alias || id.includes(term) || normalizeFighterName(fighterName(id)).includes(term));
   return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll} keyboardShouldPersistTaps="handled">
-    <Text accessibilityRole="header" style={styles.profileTitle}>Fighters</Text>
+    <View style={styles.spaceBetween}><Text accessibilityRole="header" style={styles.profileTitle}>Fighters</Text><GameLogo game={game} /></View>
     <TextInput accessibilityLabel="Search fighters" placeholder="Search fighters" placeholderTextColor={theme.muted}
       autoCorrect={false} value={search} onChangeText={setSearch} style={styles.modalInput} />
     {fighters.length ? <Roster fighters={fighters} openFighter={openFighter} /> :
@@ -158,8 +172,8 @@ export function FightersScreen({ openFighter }: { openFighter: OpenFighter }) {
 
 type OpenPublication = (type: PublicationType, id: string) => void;
 
-function entryFighters(entry: LibraryEntry) {
-  return [...new Set(entry.fighterIds.flatMap(id => [id, ...fighterMembers(id)]))];
+function entryFighters(entry: LibraryEntry, game: GameKey) {
+  return [...new Set(entry.fighterIds.flatMap(id => [id, ...fighterMembers(id, game)]))];
 }
 
 function PublicationRow({ entry, categories, open }: { entry: LibraryEntry; categories: string[]; open: () => void }) {
@@ -180,20 +194,21 @@ function PublicationRow({ entry, categories, open }: { entry: LibraryEntry; cate
 export function TierListsScreen({ active, catalog, initialFighter, openPublication }: {
   active: boolean; catalog: FighterCatalogState; initialFighter?: string; openPublication: OpenPublication;
 }) {
+  const game = useGame();
   const [category, setCategory] = useState('all');
   const [fighter, setFighter] = useState(initialFighter ?? '');
   const [topic, setTopic] = useState('');
   const categories = catalog.data?.categories ?? [];
   const entries = [...(catalog.data?.entries ?? [])].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.title.localeCompare(b.title));
   const categoryEntries = entries.filter(entry => category === 'all' || entry.categoryIds.includes(category));
-  const fighterIds = [...new Set(categoryEntries.flatMap(entryFighters))].sort((a, b) => fighterName(a).localeCompare(fighterName(b)));
-  const fighterEntries = categoryEntries.filter(entry => !fighter || entryFighters(entry).includes(fighter));
+  const fighterIds = [...new Set(categoryEntries.flatMap(entry => entryFighters(entry, game)))].sort((a, b) => fighterName(a).localeCompare(fighterName(b)));
+  const fighterEntries = categoryEntries.filter(entry => !fighter || entryFighters(entry, game).includes(fighter));
   const topics = [...new Set(fighterEntries.flatMap(entry => entry.tags))].sort((a, b) => a.localeCompare(b));
   const filtered = fighterEntries.filter(entry => !topic || entry.tags.includes(topic));
   const categoryNames = new Map(categories.map(entry => [entry.id, entry.label]));
 
   return <FighterScroll active={active} catalog={catalog}>
-    <Text accessibilityRole="header" style={styles.profileTitle}>Tier Lists</Text>
+    <View style={styles.spaceBetween}><Text accessibilityRole="header" style={styles.profileTitle}>Tier Lists</Text><GameLogo game={game} /></View>
     <CatalogStatus catalog={catalog} />
     {catalog.data && <>
       <View style={styles.wrap}>
@@ -202,7 +217,7 @@ export function TierListsScreen({ active, catalog, initialFighter, openPublicati
           onChange={value => {
             setCategory(value);
             setTopic('');
-            if (fighter && !entries.some(entry => (value === 'all' || entry.categoryIds.includes(value)) && entryFighters(entry).includes(fighter))) {
+            if (fighter && !entries.some(entry => (value === 'all' || entry.categoryIds.includes(value)) && entryFighters(entry, game).includes(fighter))) {
               setFighter('');
             }
           }} />
@@ -222,6 +237,7 @@ export function TierListsScreen({ active, catalog, initialFighter, openPublicati
 }
 
 function PublicationBlock({ block, openFighter }: { block: GuideBlock; openFighter: OpenFighter }) {
+  const game = useGame();
   if (block.type === 'text') return <View style={styles.sections}>
     {block.heading && <Text accessibilityRole="header" style={styles.rowTitle}>{block.heading}</Text>}
     <Text style={styles.text}>{block.text}</Text>
@@ -231,7 +247,7 @@ function PublicationBlock({ block, openFighter }: { block: GuideBlock; openFight
       <View style={local.ratingLabelCell}><Text style={local.ratingLabel}>{tier.label}</Text></View>
       <View style={[local.ratingEntries, block.showFighterLabels && local.boardEntries]}>
         {tier.entries.map((entry, i) => {
-          const fighter = entry.fighterId && fighterId(entry.fighterId);
+          const fighter = entry.fighterId && fighterId(entry.fighterId, game);
           return !block.showFighterLabels && fighter
             ? <FighterTile key={i} id={fighter} openFighter={openFighter} />
             : <View key={i} style={local.boardEntry}>
@@ -269,6 +285,7 @@ export function FighterTierScreen({ id, type, active, catalog, openFighter }: {
   const document = useLibraryPublication(entry);
   const body = document.data;
   const refresh = entry ? document.refresh : catalog.refresh;
+  const description = body?.description ?? entry?.summary;
   const loading = document.loading || catalog.loading;
 
   return <FighterScroll active={active} catalog={{ refresh, loading }}>
@@ -276,16 +293,17 @@ export function FighterTierScreen({ id, type, active, catalog, openFighter }: {
     {entry && !body && !document.error && <Message title={entry.title} loading />}
     {document.error && <Message title="Could not refresh publication" detail={document.error} action={refresh} />}
     {!entry && catalog.data && <Text style={styles.muted}>This publication is no longer in the catalog.</Text>}
-    {body?.type === 'tier-list' && <TierListView list={body.data} openFighter={openFighter} />}
-    {body?.type === 'matchup-chart' && <Chart chart={body.data} openFighter={openFighter} />}
+    {body?.type === 'tier-list' && <TierListView list={body.data} openFighter={openFighter} description={description} caption={body.caption} />}
+    {body?.type === 'matchup-chart' && <Chart chart={body.data} openFighter={openFighter} description={description} caption={body.caption} />}
     {entry && body && 'blocks' in body && <Panel title={entry.title} detail={`${entry.author} · ${publishedDate(entry.publishedAt)}`}>
       <View style={styles.wrap}>
         <SaveButton label="Save publication" item={{ id: entry.id, title: entry.title, detail: entry.author, kind: 'publication' }} />
         {entry.sourceUrl && <ExternalLink url={entry.sourceUrl} label="Source" />}
       </View>
-      {entry.summary && <Text style={styles.muted}>{entry.summary}</Text>}
+      {!!description && <Text style={styles.muted}>{description}</Text>}
       {!!entry.tags.length && <Text style={styles.small}>{entry.tags.join(' · ')}</Text>}
       {body.blocks.map((block, i) => <PublicationBlock key={i} block={block} openFighter={openFighter} />)}
+      {!!body.caption && <Text style={styles.small}>{body.caption}</Text>}
     </Panel>}
   </FighterScroll>;
 }
@@ -293,28 +311,29 @@ export function FighterTierScreen({ id, type, active, catalog, openFighter }: {
 function PersonalMatchups({ id, viewerId, request, openFighter }: {
   id: string; viewerId?: string; request: CachedRequest; openFighter: OpenFighter;
 }) {
+  const game = useGame();
   const [rows, setRows] = useState<FighterRecord[]>([]);
   const [limit, setLimit] = useState(8);
   useEffect(() => {
     if (!viewerId) return;
     let current = true;
-    void readPlayerHistory(request, { id: viewerId }).then(data => {
+    void readPlayerHistory(request, { id: viewerId }, 1, game).then(data => {
       if (!current) return;
       const profile = deviceProfile(data.events, buildDirectory(data.events), viewerId, 'all', 'all');
-      const chosen = new Set([id, ...fighterMembers(id)]);
+      const chosen = new Set([id, ...fighterMembers(id, game)]);
       const opponents = new Map<string, FighterRecord>();
       for (const row of profile?.matchups ?? []) {
-        const fighter = fighterId(row.character);
+        const fighter = fighterId(row.character, game);
         if (!fighter || !chosen.has(fighter)) continue;
-        const opponent = fighterId(row.name) ?? row.id;
+        const opponent = fighterId(row.name, game) ?? row.id;
         const previous = opponents.get(opponent);
-        opponents.set(opponent, { id: opponent, name: fighterId(row.name) ? fighterName(opponent) : row.name,
+        opponents.set(opponent, { id: opponent, name: fighterId(row.name, game) ? fighterName(opponent) : row.name,
           wins: row.wins + (previous?.wins ?? 0), losses: row.losses + (previous?.losses ?? 0) });
       }
       setRows([...opponents.values()].sort((a, b) => (b.wins + b.losses) - (a.wins + a.losses) || a.name.localeCompare(b.name)));
     }).catch(() => {});
     return () => { current = false; };
-  }, [id, viewerId, request]);
+  }, [id, viewerId, request, game]);
   if (!rows.length) return null;
 
   return <Panel title="Your matchups" detail="Loaded games with both picks recorded">
@@ -332,16 +351,17 @@ function PersonalMatchups({ id, viewerId, request, openFighter }: {
 }
 
 function FighterBanner({ id, openFighter }: { id: string; openFighter: OpenFighter }) {
+  const game = useGame();
   const { width } = useWindowDimensions();
-  const members = fighterMembers(id);
-  const portraits = fighterArtwork(id, 'portrait') ? [id] : members;
-  const number = fighterNumber(id);
+  const members = fighterMembers(id, game);
+  const portraits = fighterArtwork(id, 'portrait', game) ? [id] : members;
+  const number = fighterNumber(id, game);
 
   return <View style={local.banner}>
     <View style={[local.bannerArt, { height: Math.min(316, Math.max(190, (width - 50) * 0.76)) }]}
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="fighter-banner">
       <View style={local.portraits}>
-        {portraits.map(fighter => <Image key={fighter} accessible={false} source={fighterArtwork(fighter, 'portrait')}
+        {portraits.map(fighter => <Image key={fighter} accessible={false} source={fighterArtwork(fighter, 'portrait', game)}
           resizeMode="contain" style={local.portrait} />)}
       </View>
       <View pointerEvents="none" style={local.portraitFade} />
@@ -350,7 +370,7 @@ function FighterBanner({ id, openFighter }: { id: string; openFighter: OpenFight
       {!!number && <Text style={local.fighterNumber}>No. {number}</Text>}
       <Text accessibilityRole="header" style={[styles.profileTitle, local.bannerTitle]}>{fighterName(id)}</Text>
       <View style={local.bannerLinks}>
-        {members.map(member => <ExternalLink key={member} url={frameDataUrl(member)}
+        {members.map(member => <ExternalLink key={member} url={frameDataUrl(member, game)}
           label={members.length === 1 ? 'Frame data' : `${fighterName(member)} frame data`} />)}
       </View>
       {members.length > 1 && <View style={local.bannerLinks}>
@@ -365,13 +385,14 @@ export function FighterScreen({ id, active, catalog, viewerId, request, openFigh
   openFighter: OpenFighter; openPublication: OpenPublication; openFighterPublications: OpenFighter;
   openPlayer: (id: string) => void; openEvent: (id: string) => void;
 }) {
+  const game = useGame();
   const tierLists = (catalog.data?.entries ?? []).flatMap(list => {
     if (!list.tiers) return [];
-    const placement = placementFor({ tiers: list.tiers }, id, entry => fighterMembers(fighterId(entry) ?? entry));
+    const placement = placementFor({ tiers: list.tiers }, id, entry => fighterMembers(fighterId(entry, game) ?? entry, game));
     return placement ? [{ list, placement }] : [];
   });
-  const publications = catalog.data?.entries.filter(entry => entryFighters(entry).includes(id)) ?? [];
-  const profile = catalog.data?.fighterProfiles.find(item => fighterId(item.fighterId) === id);
+  const publications = catalog.data?.entries.filter(entry => entryFighters(entry, game).includes(id)) ?? [];
+  const profile = catalog.data?.fighterProfiles.find(item => fighterId(item.fighterId, game) === id);
 
   return <FighterScroll active={active} catalog={catalog}>
     <FighterBanner id={id} openFighter={openFighter} />
@@ -387,7 +408,7 @@ export function FighterScreen({ id, active, catalog, viewerId, request, openFigh
         <View style={styles.flex}>
           <Text style={styles.rowTitle}>{list.title}</Text>
           <Text style={styles.small}>{list.author} · {publishedDate(list.publishedAt)}</Text>
-          {fighterId(placement.id) !== id && <Text style={styles.small}>{fighterName(fighterId(placement.id) ?? placement.id)}</Text>}
+          {fighterId(placement.id, game) !== id && <Text style={styles.small}>{fighterName(fighterId(placement.id, game) ?? placement.id)}</Text>}
         </View>
         <Text style={styles.number}>{placement.label}</Text>
       </Pressable>)}

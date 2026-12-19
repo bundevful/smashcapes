@@ -9,13 +9,14 @@ export type CachedRequest = Request & {
 };
 
 type Entry = { key: string; query: string; variables: Record<string, unknown>; data: unknown };
+type Query = Pick<Entry, 'query' | 'variables'>;
+type Pending = Query & { task: Promise<unknown> };
 const capacity = 7_500_000;
 const queryName = (query: string) => /^\s*query\s+(\w+)/.exec(query)?.[1] ?? '';
 
 export function createQueryCache(scope: string, fetchData: Request): CachedRequest {
   const entries = new Map<string, Entry>();
-  const inflight = new Map<string, Promise<unknown>>();
-  let revision = 0;
+  const inflight = new Map<string, Pending>();
   let closed = false;
   let writes = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,25 +57,24 @@ export function createQueryCache(scope: string, fetchData: Request): CachedReque
     if (!operation) return fetchData(query, variables);
     const key = JSON.stringify([query, variables]);
     const pending = inflight.get(key);
-    if (pending) return pending;
+    if (pending) return pending.task;
     const old = entries.get(key);
     if (old) {
       entries.delete(key);
       entries.set(key, old);
       return old.data;
     }
-    const version = revision;
     const task = fetchData(query, variables).then(data => {
-      if (!closed && version === revision) {
+      if (!closed && inflight.get(key)?.task === task) {
         entries.set(key, { key, query: operation, variables, data });
         if (entries.size > 600) entries.delete(entries.keys().next().value ?? '');
         schedule();
       }
       return data;
     }).finally(() => {
-      if (inflight.get(key) === task) inflight.delete(key);
+      if (inflight.get(key)?.task === task) inflight.delete(key);
     });
-    inflight.set(key, task);
+    inflight.set(key, { query: operation, variables, task });
     return task;
   };
 
@@ -85,14 +85,12 @@ export function createQueryCache(scope: string, fetchData: Request): CachedReque
     },
     async invalidate(selectors: CacheSelector) {
       await ready;
-      revision++;
-      inflight.clear();
-      for (const [key, entry] of entries) {
+      function matches(entry: Query) {
         const match = selectors[entry.query];
-        if (match === true || (match && Object.entries(match).every(([field, value]) => entry.variables[field] === value))) {
-          entries.delete(key);
-        }
+        return match === true || (match && Object.entries(match).every(([field, value]) => entry.variables[field] === value));
       }
+      for (const [key, entry] of entries) if (matches(entry)) entries.delete(key);
+      for (const [key, entry] of inflight) if (matches(entry)) inflight.delete(key);
       schedule();
     },
     async close(erase = false) {

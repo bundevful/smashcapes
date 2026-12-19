@@ -6,7 +6,7 @@ const dragThreshold = 9;
 const settleDistance = 0.35;
 const flickVelocity = 0.55;
 
-export function useNavigationDrawer(allowEdgeSwipe: boolean, topInset: number) {
+export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
   const { width: windowWidth } = useWindowDimensions();
   const width = Math.min(304, windowWidth * 0.85);
   const progress = useRef(new Animated.Value(0)).current;
@@ -76,7 +76,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, topInset: number) {
         const dx = nativeEvent.pageX - x;
         const dy = nativeEvent.pageY - y;
         if (gesture.numberActiveTouches > 1 || Math.abs(dx) < dragThreshold || Math.abs(dx) <= Math.abs(dy) * 1.4) return false;
-        if (mode.current === 'closed') return allowEdgeSwipe && dx > 0 && x <= openGutter && y > topInset + 54;
+        if (mode.current === 'closed') return allowEdgeSwipe && dx > 0 && x <= openGutter && y > edgeTop;
         return dx < 0 && (mode.current === 'open' || mode.current === 'opening');
       },
       onPanResponderGrant: ({ nativeEvent }) => {
@@ -98,7 +98,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, topInset: number) {
       onPanResponderTerminate: () => settle(dragStart.current >= 0.5),
       onPanResponderTerminationRequest: () => false,
     });
-  }, [allowEdgeSwipe, topInset, progress, settle, width]);
+  }, [allowEdgeSwipe, edgeTop, progress, settle, width]);
 
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;

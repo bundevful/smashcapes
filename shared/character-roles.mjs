@@ -1,6 +1,7 @@
 export const defaultSecondaryThreshold = 10;
 
-export function characterRoles(characters, picks, threshold = defaultSecondaryThreshold) {
+export function characterRoles(characters, picks, threshold = defaultSecondaryThreshold, minimumPicks = 1) {
+  if (picks < minimumPicks) return { main: undefined, secondary: undefined };
   const [main, candidate] = characters;
   return {
     main,

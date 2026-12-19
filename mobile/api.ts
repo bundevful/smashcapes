@@ -5,6 +5,7 @@ export type Player = {
   tag: string;
   prefix: string;
   avatar?: string;
+  bio?: string;
   accountId?: string;
   location?: { city: string; region: string; country: string };
   slug: string;
@@ -18,6 +19,7 @@ export type SetResult = {
   id: string;
   opponentId: string | null;
   opponent: string;
+  opponentPrefix?: string;
   won: boolean;
   at: number;
   event: string;
@@ -45,7 +47,7 @@ export type EventResult = RecordLine & {
 };
 
 export type FighterRecord = RecordLine & { id: string; name: string };
-export type Rival = RecordLine & { id: string; name: string; avatar?: string; recent: SetResult[] };
+export type Rival = RecordLine & { id: string; name: string; prefix?: string; avatar?: string; recent: SetResult[] };
 
 export type Profile = RecordLine & {
   player: Player;

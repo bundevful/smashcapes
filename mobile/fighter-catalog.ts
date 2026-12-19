@@ -1,5 +1,11 @@
+import { defaultGame } from '../shared/games.mjs';
+import type { GameKey } from '../shared/games.mjs';
+
 const catalogBase = 'https://smashcapes-data.4leaf-clover-bun.workers.dev/';
+const gameFolder = (game: GameKey) => game === defaultGame ? '' : game + '/';
 export const catalogUrl = catalogBase + 'index.json';
+export const libraryIndexUrl = (game: GameKey = defaultGame) => catalogBase + gameFolder(game) + 'index.json';
+export const vodChannelsUrl = catalogBase + 'vod_channels.json';
 
 type Publication = { id: string; title: string; author: string; publishedAt: string; sourceUrl?: string };
 export type TierList = Publication & {
@@ -63,8 +69,8 @@ function publication(value: Record<string, unknown>): Publication {
     sourceUrl: value.sourceUrl === undefined ? undefined : url(value.sourceUrl) };
 }
 
-function checkVersion(value: Record<string, unknown>, type: string) {
-  if (value.schemaVersion !== 1 || value.type !== type || value.game !== 'ssbu') {
+function checkVersion(value: Record<string, unknown>, type: string, game: GameKey) {
+  if (value.schemaVersion !== 1 || value.type !== type || value.game !== game) {
     throw new Error('Unsupported fighter catalog document.');
   }
 }
@@ -74,9 +80,9 @@ function distinct<T>(values: T[], key: (value: T) => string) {
   return values;
 }
 
-function readTierList(input: unknown): TierList {
+function readTierList(input: unknown, game: GameKey = defaultGame): TierList {
   const value = object(input);
-  checkVersion(value, 'tier-list');
+  checkVersion(value, 'tier-list', game);
   const tiers = list(value.tiers, 40).map(raw => {
     const tier = object(raw);
     return { label: string(tier.label), entries: list(tier.entries).map(slug) };
@@ -86,9 +92,9 @@ function readTierList(input: unknown): TierList {
   return { ...publication(value), orderedWithinTiers: value.orderedWithinTiers === true, tiers };
 }
 
-function readMatchupChart(input: unknown): MatchupChart {
+function readMatchupChart(input: unknown, game: GameKey = defaultGame): MatchupChart {
   const value = object(input);
-  checkVersion(value, 'matchup-chart');
+  checkVersion(value, 'matchup-chart', game);
   const ratings = list(value.ratings, 40).map(raw => {
     const rating = object(raw);
     return { label: string(rating.label), opponentIds: list(rating.opponentIds).map(slug) };
@@ -98,9 +104,9 @@ function readMatchupChart(input: unknown): MatchupChart {
   return { ...publication(value), fighterId: slug(value.fighterId), ratings };
 }
 
-function readFighterProfile(input: unknown): FighterProfile {
+function readFighterProfile(input: unknown, game: GameKey = defaultGame): FighterProfile {
   const value = object(input);
-  checkVersion(value, 'fighter-profile');
+  checkVersion(value, 'fighter-profile', game);
   const players = list(value.players ?? []).map(raw => {
     const player = object(raw);
     return {
@@ -124,8 +130,8 @@ function readFighterProfile(input: unknown): FighterProfile {
   return { fighterId: slug(value.fighterId), players, results, links };
 }
 
-export async function fetchFighterCatalog(read: (url: string) => Promise<unknown>): Promise<FighterCatalog> {
-  const index = object(await read(catalogUrl));
+export async function fetchFighterCatalog(read: (url: string) => Promise<unknown>, game: GameKey = defaultGame): Promise<FighterCatalog> {
+  const index = object(await read(libraryIndexUrl(game)));
   if (index.schemaVersion !== 1) throw new Error('Unsupported fighter catalog version.');
 
   async function section<T>(entries: unknown, folder: string, parse: (value: unknown) => T, key: (value: T) => string) {
@@ -134,15 +140,15 @@ export async function fetchFighterCatalog(read: (url: string) => Promise<unknown
       if (!new RegExp(`^${folder}/[a-z0-9][a-z0-9_-]*\\.json$`).test(relative)) {
         throw new Error('Invalid fighter catalog path.');
       }
-      return catalogBase + relative;
+      return catalogBase + gameFolder(game) + relative;
     }), path => path);
     return distinct(await Promise.all(paths.map(async path => parse(await read(path)))), key);
   }
 
   const [tierLists, matchupCharts, fighterProfiles] = await Promise.all([
-    section(index.tierLists, 'tier_lists', readTierList, item => item.id),
-    section(index.matchupCharts, 'matchup_charts', readMatchupChart, item => item.id),
-    section(index.fighterProfiles, 'fighters', readFighterProfile, item => item.fighterId),
+    section(index.tierLists, 'tier_lists', data => readTierList(data, game), item => item.id),
+    section(index.matchupCharts, 'matchup_charts', data => readMatchupChart(data, game), item => item.id),
+    section(index.fighterProfiles, 'fighters', data => readFighterProfile(data, game), item => item.fighterId),
   ]);
   return { tierLists, matchupCharts, fighterProfiles };
 }
@@ -159,7 +165,7 @@ const publicationFolders = {
 
 export type PublicationType = keyof typeof publicationFolders;
 export type LibraryEntry = Publication & {
-  type: PublicationType; path: string; categoryIds: string[]; fighterIds: string[]; tags: string[];
+  game?: GameKey; type: PublicationType; path: string; categoryIds: string[]; fighterIds: string[]; tags: string[];
   summary?: string; tiers?: TierList['tiers'];
 };
 type Category = { id: string; label: string };
@@ -172,10 +178,12 @@ type TierBoard = { type: 'tier-board'; showFighterLabels: boolean; tiers: { labe
 type TableCell = string | number | null;
 type PublicationTable = { type: 'table'; columns: { label: string; type: 'text' | 'number' | 'percent' | 'fighter' }[]; rows: TableCell[][] };
 export type GuideBlock = TierBoard | PublicationTable | { type: 'text'; text: string; heading?: string };
-export type LibraryPublication =
+type PublicationNotes = { description?: string; caption?: string };
+export type LibraryPublication = PublicationNotes & (
   | { type: 'tier-list'; data: TierList }
   | { type: 'matchup-chart'; data: MatchupChart }
-  | { type: 'tier-board' | 'table' | 'guide'; blocks: GuideBlock[] };
+  | { type: 'tier-board' | 'table' | 'guide'; blocks: GuideBlock[] }
+);
 
 function publicationType(value: unknown): PublicationType {
   if (typeof value !== 'string' || !Object.hasOwn(publicationFolders, value)) throw new Error('Unknown publication type.');
@@ -190,33 +198,34 @@ function publicationPath(value: unknown, type: PublicationType) {
   return path;
 }
 
-function libraryEntry(raw: unknown): LibraryEntry {
+function libraryEntry(raw: unknown, game: GameKey): LibraryEntry {
   const value = object(raw);
   const type = publicationType(value.type);
   return {
-    ...publication(value), type, path: publicationPath(value.path, type),
+    ...publication(value), ...(game === defaultGame ? {} : { game }), type, path: publicationPath(value.path, type),
     categoryIds: distinct(list(value.categoryIds, 12).map(slug), id => id),
     fighterIds: distinct(list(value.fighterIds ?? [], 100).map(slug), id => id),
     tags: distinct(list(value.tags ?? [], 24).map(tag => string(tag, 48)), tag => tag.toLowerCase()),
     summary: value.summary === undefined ? undefined : string(value.summary, 400),
-    tiers: type === 'tier-list' && value.tiers !== undefined ? readTierList({ ...value, schemaVersion: 1, game: 'ssbu' }).tiers : undefined,
+    tiers: type === 'tier-list' && value.tiers !== undefined ? readTierList({ ...value, schemaVersion: 1, game }, game).tiers : undefined,
   };
 }
 
-export async function fetchLibraryIndex(read: (url: string) => Promise<unknown>): Promise<LibraryIndex> {
-  const index = object(await read(catalogUrl));
+export async function fetchLibraryIndex(read: (url: string) => Promise<unknown>, game: GameKey = defaultGame): Promise<LibraryIndex> {
+  const address = libraryIndexUrl(game);
+  const index = object(await read(address));
   if (index.schemaVersion !== 1) throw new Error('Unsupported fighter catalog version.');
-  const profiles = () => fetchFighterCatalog(address => address === catalogUrl
-    ? Promise.resolve({ schemaVersion: 1, fighterProfiles: index.fighterProfiles }) : read(address));
+  const profiles = () => fetchFighterCatalog(url => url === address
+    ? Promise.resolve({ schemaVersion: 1, fighterProfiles: index.fighterProfiles }) : read(url), game);
   if (index.library === undefined) {
-    const catalog = await fetchFighterCatalog(address => address === catalogUrl ? Promise.resolve(index) : read(address));
+    const catalog = await fetchFighterCatalog(url => url === address ? Promise.resolve(index) : read(url), game);
     const tierPaths = list(index.tierLists ?? []);
     const chartPaths = list(index.matchupCharts ?? []);
     return { categories: defaultCategories, fighterProfiles: catalog.fighterProfiles, entries: [
-      ...catalog.tierLists.map((entry, i) => libraryEntry({ ...entry, type: 'tier-list', path: tierPaths[i], categoryIds: ['rankings'] })),
+      ...catalog.tierLists.map((entry, i) => libraryEntry({ ...entry, type: 'tier-list', path: tierPaths[i], categoryIds: ['rankings'] }, game)),
       ...catalog.matchupCharts.map((entry, i) => libraryEntry({
         ...entry, type: 'matchup-chart', path: chartPaths[i], categoryIds: ['matchups'], fighterIds: [entry.fighterId],
-      })),
+      }, game)),
     ] };
   }
 
@@ -228,7 +237,7 @@ export async function fetchLibraryIndex(read: (url: string) => Promise<unknown>)
     if (id === 'all') throw new Error('The all category is reserved.');
     return { id, label: string(category.label, 48) };
   }), category => category.id);
-  const entries = distinct(list(library.entries, 2500).map(libraryEntry), entry => publicationFolders[entry.type] + '/' + entry.id);
+  const entries = distinct(list(library.entries, 2500).map(raw => libraryEntry(raw, game)), entry => publicationFolders[entry.type] + '/' + entry.id);
   distinct(entries, entry => entry.path);
   const categoryIds = new Set(categories.map(category => category.id));
   if (entries.some(entry => !entry.categoryIds.length || entry.categoryIds.some(id => !categoryIds.has(id)))) {
@@ -286,16 +295,21 @@ function readBlock(input: unknown): GuideBlock {
 
 export function readLibraryPublication(input: unknown, entry: LibraryEntry): LibraryPublication {
   const raw = object(input);
-  checkVersion(raw, entry.type);
+  const game = entry.game ?? defaultGame;
+  checkVersion(raw, entry.type, game);
   if (publication(raw).id !== entry.id) throw new Error('Publication ID does not match the catalog.');
+  const notes = {
+    description: raw.description === undefined ? undefined : string(raw.description, 6000),
+    caption: raw.caption === undefined ? undefined : string(raw.caption, 600),
+  };
   switch (entry.type) {
-    case 'tier-list': return { type: entry.type, data: readTierList(raw) };
-    case 'matchup-chart': return { type: entry.type, data: readMatchupChart(raw) };
-    case 'guide': return { type: 'guide', blocks: list(raw.blocks, 40).map(readBlock) };
-    default: return { type: entry.type, blocks: [readBlock(raw)] };
+    case 'tier-list': return { ...notes, type: entry.type, data: readTierList(raw, game) };
+    case 'matchup-chart': return { ...notes, type: entry.type, data: readMatchupChart(raw, game) };
+    case 'guide': return { ...notes, type: 'guide', blocks: list(raw.blocks, 40).map(readBlock) };
+    default: return { ...notes, type: entry.type, blocks: [readBlock(raw)] };
   }
 }
 
 export function libraryPublicationUrl(entry: LibraryEntry) {
-  return catalogBase + publicationPath(entry.path, entry.type);
+  return catalogBase + gameFolder(entry.game ?? defaultGame) + publicationPath(entry.path, entry.type);
 }

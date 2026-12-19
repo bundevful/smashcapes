@@ -1,7 +1,8 @@
 import { imagePair, pickImage } from './media.mjs';
+import { defaultGame, games } from './games.mjs';
+
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-const ultimate = '1386';
 const endpoint = 'https://api.start.gg/gql/alpha';
 export const eventFields = `
   id name slug state startAt isOnline numEntrants
@@ -128,10 +129,18 @@ async function fetchPages(request, query, collection, id, size) {
   }
 }
 
+export function isSinglesBracket(event) {
+  return !(event.teamRosterSize?.maxPlayers > 1) &&
+    !/\b(doubles|dobles|crews?|squad strike|teams?|ffa|free.for.all)\b/i.test(event.name);
+}
+
+export function isGameSingles(event, game, includeActive = false) {
+  return String(event?.videogame?.id) === String(games[game].id) &&
+    (event.state === 'COMPLETED' || (includeActive && event.state === 'ACTIVE')) && isSinglesBracket(event);
+}
+
 export function isUltimateSingles(event, includeActive = false) {
-  return String(event?.videogame?.id) === ultimate && (event.state === 'COMPLETED' || (includeActive && event.state === 'ACTIVE')) &&
-    !(event.teamRosterSize?.maxPlayers > 1) &&
-    !/\b(doubles|crews?|squad strike|teams?|ffa|free.for.all)\b/i.test(event.name);
+  return isGameSingles(event, defaultGame, includeActive);
 }
 
 export function normalizeEvent(event) {

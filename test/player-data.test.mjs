@@ -197,3 +197,45 @@ test('groups and orders upsets using valid seeds from each event', async () => {
   const { events } = summarize([{ id: 'local' }, { id: 'other' }], sets);
   assert.deepEqual(events.map(event => event.upsets.map(set => set.id)), [['c', 'b', 'a'], []]);
 });
+
+test('the same start.gg player has separate Melee and Ultimate singles history', async () => {
+  const { readPlayerHistory } = await import('../shared/player-history.mjs');
+  const melee = { ...event, id: 10, name: 'Melee Singles', videogame: { id: 1 } };
+  const doubles = { ...melee, id: 11, name: 'Melee Doubles' };
+  const slots = [0, 1].map(i => ({ ...sets[0].slots[i], entrant: entrants[i] }));
+  const request = async () => ({ player: {
+    id: '101', gamerTag: 'Ámbar', sets: { pageInfo: { totalPages: 1 }, nodes: [
+      { ...sets[0], slots, event },
+      { ...sets[0], id: 20, slots, event: melee, games: [{ id: 9000, winnerId: 1, selections: [pick(1, 30, 'Fox')] }] },
+      { ...sets[0], id: 21, slots, event: doubles },
+    ] },
+  } });
+  const ultimateHistory = await readPlayerHistory(request, { id: '101' });
+  const meleeHistory = await readPlayerHistory(request, { id: '101' }, 1, 'melee');
+  assert.deepEqual(ultimateHistory.events.map(row => row.id), ['9']);
+  assert.deepEqual(meleeHistory.events.map(row => row.id), ['10']);
+  assert.equal(meleeHistory.events[0].sets[0].games[0].a.name, 'Fox');
+});
+
+test('loads a player identity when there are no completed sets for the selected game', async () => {
+  const { readPlayerHistory } = await import('../shared/player-history.mjs');
+  const player = {
+    id: '101', gamerTag: 'Ámbar',
+    user: { id: '401', slug: 'user/abc123ef', name: 'Ana Luz', bio: '  Local tournament player.  ' },
+  };
+  const request = async query => {
+    if (query.includes('SmashcapesHistory')) {
+      assert.match(query, /user\s*\{[^}]*\bbio\b/);
+      return { player: { ...player, sets: null } };
+    }
+    assert.match(query, /recentStandings\(videogameId: 53945, limit: 20\b/);
+    return { player: { recentStandings: [] } };
+  };
+  const result = await readPlayerHistory(request, { id: '101' }, 1, 'roa2');
+  assert.equal(result.player.tag, 'Ámbar');
+  assert.equal(result.player.accountId, '401');
+  assert.equal(result.player.bio, 'Local tournament player.');
+  assert.deepEqual(result.events, []);
+  assert.equal(result.nextPage, null);
+  await assert.rejects(readPlayerHistory(async () => ({ player }), { id: '101' }, 1, 'roa2'), /incomplete set history/);
+});

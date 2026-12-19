@@ -1,12 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
-import { approvedVods, mergeVods, parseYoutubeApiResults, parseYoutubeSearchPage, vodChannels } from '../shared/vods.mjs';
-import type { Vod } from '../shared/vods.mjs';
+import { approvedVods, mergeChannelVods, parseYoutubeApiResults, parseYoutubeSearchPage } from '../shared/vods.mjs';
+import type { Vod, VodPolicy } from '../shared/vods.mjs';
 import { readCacheFile, writeCacheFile } from './cache-storage';
 
 const web = Platform.OS === 'web';
 const keyUrl = 'https://youtube.googleapis.com/youtube/v3/search';
-const lookupCache = 'vod-search-v2';
+const lookupCache = 'vod-search-v3';
 export type VodQuery = string | { text: string; channel: string };
 const entries = new Map<string, { at: number; videos: Vod[] }>();
 const pending = new Map<string, Promise<Vod[]>>();
@@ -14,7 +14,7 @@ let writes = Promise.resolve();
 const loaded = readCacheFile(lookupCache).then(raw => {
   if (!raw) return;
   for (const [query, row] of JSON.parse(raw) as [string, { at: number; videos: Vod[] }][]) {
-    if (typeof query === 'string' && Number.isFinite(row?.at)) entries.set(query, { at: row.at, videos: approvedVods(row.videos) });
+    if (typeof query === 'string' && Number.isFinite(row?.at)) entries.set(query, { at: row.at, videos: row.videos });
   }
 }).catch(() => {});
 
@@ -50,15 +50,15 @@ function cacheSearch(query: string, videos: Vod[]) {
   writes = writes.then(() => writeCacheFile(lookupCache, JSON.stringify([...entries]))).catch(() => {});
 }
 
-async function search(query: VodQuery, key: string, refreshSince: number): Promise<Vod[]> {
+async function search(query: VodQuery, key: string, refreshSince: number, policy: VodPolicy): Promise<Vod[]> {
   await loaded;
   const text = typeof query === 'string' ? query : query.text;
   const channel = typeof query === 'string' ? '' : query.channel;
-  const cacheKey = JSON.stringify([text.toLowerCase(), channel]);
+  const cacheKey = JSON.stringify([text.toLowerCase(), channel, policy.game, Object.keys(policy.channels), policy.requireGameTag]);
   const filterChannel = (rows: Vod[]) => channel ? rows.filter(video => video[1] === channel) : rows;
   const existing = entries.get(cacheKey);
   if (existing && existing.at >= refreshSince && Date.now() - existing.at < (existing.videos.length ? 60 * 60_000 : 15 * 60_000)) {
-    return existing.videos;
+    return approvedVods(existing.videos, policy);
   }
   const waiting = pending.get(cacheKey);
   if (waiting) return waiting;
@@ -71,7 +71,7 @@ async function search(query: VodQuery, key: string, refreshSince: number): Promi
       headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'en-US,en;q=0.9' },
     });
     if (!response.ok) throw new Error('YouTube search is unavailable.');
-    return parseYoutubeSearchPage(await response.text());
+    return parseYoutubeSearchPage(await response.text(), policy);
   }
 
   const task = (async () => {
@@ -82,14 +82,14 @@ async function search(query: VodQuery, key: string, refreshSince: number): Promi
       const url = `${keyUrl}?${params}`;
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) throw new Error('YouTube search is unavailable.');
-      videos = filterChannel(parseYoutubeApiResults(await response.json()));
+      videos = filterChannel(parseYoutubeApiResults(await response.json(), policy));
       if (!videos.length && !channel) {
-        const channels = await Promise.allSettled(Object.keys(vodChannels).map(async channelId => {
+        const channels = await Promise.allSettled(Object.keys(policy.channels).map(async channelId => {
           const scoped = await fetch(`${url}&channelId=${channelId}`, { signal: controller.signal });
           if (!scoped.ok) throw new Error('YouTube channel search is unavailable.');
-          return parseYoutubeApiResults(await scoped.json()).filter(video => video[1] === channelId);
+          return parseYoutubeApiResults(await scoped.json(), policy).filter(video => video[1] === channelId);
         }));
-        videos = mergeVods(...channels.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
+        videos = mergeChannelVods(policy, ...channels.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
       }
     } else if (channel) {
       videos = filterChannel(await fromPage(`https://www.youtube.com/channel/${channel}/search?query=${encoded}`));
@@ -97,18 +97,18 @@ async function search(query: VodQuery, key: string, refreshSince: number): Promi
       // Channel search can surface older uploads that the wider search omits.
       videos = await fromPage(`https://www.youtube.com/results?search_query=${encoded}`).catch(() => []);
       if (!videos.length) {
-        const channels = await Promise.allSettled(Object.keys(vodChannels).map(async channel => {
+        const channels = await Promise.allSettled(Object.keys(policy.channels).map(async channel => {
           const rows = await fromPage(`https://www.youtube.com/channel/${channel}/search?query=${encoded}`);
           return rows.filter(video => video[1] === channel);
         }));
         if (channels.every(result => result.status === 'rejected')) throw new Error('YouTube search is unavailable.');
-        videos = mergeVods(...channels.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
+        videos = mergeChannelVods(policy, ...channels.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
       }
     }
     cacheSearch(cacheKey, videos);
     return videos;
   })().catch(err => {
-    if (existing?.videos.length) return existing.videos;
+    if (existing?.videos.length) return approvedVods(existing.videos, policy);
     throw err;
   }).finally(() => {
     pending.delete(cacheKey);
@@ -118,15 +118,15 @@ async function search(query: VodQuery, key: string, refreshSince: number): Promi
   return task;
 }
 
-export function useVodSearch(queries: VodQuery[], active: boolean, refreshSince = 0) {
+export function useVodSearch(queries: VodQuery[], active: boolean, policy: VodPolicy, refreshSince = 0) {
   const key = useYouTubeKey();
-  const searchKey = JSON.stringify(queries.filter(Boolean));
+  const searchKey = JSON.stringify([queries.filter(Boolean), policy]);
   const [result, setResult] = useState<{ query: string; videos: Vod[]; loading: boolean; error: boolean }>({
     query: '', videos: [], loading: false, error: false,
   });
   useEffect(() => {
-    const terms = JSON.parse(searchKey) as VodQuery[];
-    if (!active || !terms.length || (web && !key)) return;
+    const [terms, scopedPolicy] = JSON.parse(searchKey) as [VodQuery[], VodPolicy];
+    if (!active || !terms.length || !Object.keys(scopedPolicy.channels).length || (web && !key)) return;
     let current = true;
     let failures = 0;
     const discovered: Vod[][] = [];
@@ -134,8 +134,8 @@ export function useVodSearch(queries: VodQuery[], active: boolean, refreshSince 
       loading: true, error: false }));
     const jobs = terms.map(async term => {
       try {
-        discovered.push(await search(term, key, refreshSince));
-        if (current) setResult({ query: searchKey, videos: mergeVods(...discovered), loading: true, error: false });
+        discovered.push(await search(term, key, refreshSince, scopedPolicy));
+        if (current) setResult({ query: searchKey, videos: mergeChannelVods(scopedPolicy, ...discovered), loading: true, error: false });
       } catch {
         failures++;
       }
@@ -144,12 +144,12 @@ export function useVodSearch(queries: VodQuery[], active: boolean, refreshSince 
       if (!current) return;
       setResult(previous => ({
         query: searchKey,
-        videos: failures === terms.length ? previous.videos : mergeVods(...discovered),
+        videos: failures === terms.length ? previous.videos : mergeChannelVods(scopedPolicy, ...discovered),
         loading: false, error: failures === terms.length,
       }));
     });
     return () => { current = false; };
   }, [active, key, searchKey, refreshSince]);
 
-  return result.query === searchKey ? result : { videos: [], loading: active && !!queries.length && (!web || !!key), error: false };
+  return result.query === searchKey ? result : { videos: [], loading: active && !!queries.length && !!Object.keys(policy.channels).length && (!web || !!key), error: false };
 }

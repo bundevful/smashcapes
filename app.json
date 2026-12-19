@@ -2,12 +2,12 @@
   "expo": {
     "name": "Smashcapes",
     "slug": "smashcapes",
-    "version": "0.9.1",
+    "version": "1.0.0",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#141722",
     "android": {
       "package": "app.smashcapes.mobile",
-      "versionCode": 13,
+      "versionCode": 14,
       "adaptiveIcon": {
         "foregroundImage": "./mobile/assets/brand/adaptive.png",
         "backgroundColor": "#141722"
@@ -21,7 +21,12 @@
       "favicon": "./mobile/assets/brand/favicon.png"
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      ["expo-location", {
+        "locationWhenInUsePermission": "Allow Smashcapes to find tournaments near you.",
+        "locationAlwaysPermission": false,
+        "locationAlwaysAndWhenInUsePermission": false
+      }]
     ],
     "icon": "./mobile/assets/brand/icon.png"
   }

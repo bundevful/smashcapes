@@ -61,3 +61,29 @@ test('shows player-tagged uploads outside loaded history without assigning a set
   assert.deepEqual(findPlayerVods([older], [], ['Jushan'], { event: 'Gamer Guild #4' }), []);
   assert.deepEqual(findPlayerVods([older], [], ['Jushan']), []);
 });
+
+test('reads a game-specific channel catalog and prevents shared-channel videos from crossing games', async () => {
+  const { readVodPolicies } = await import('../shared/vods.mjs');
+  const policy = readVodPolicies({
+    schemaVersion: 1, games: { melee: { [vg]: { name: 'VGBootCamp', requireGameTag: true } } },
+  }).melee;
+  const clear = video('abcdefghijk', 'Regional Melee - Fox vs. Falco', vg);
+  const wrongGame = video('bcdefghijkl', 'Regional Ultimate - Fox vs. Falco', vg);
+  const ambiguous = video('cdefghijklm', 'Regional - Fox vs. Falco', vg);
+  const outside = video('defghijklmn', 'Regional Melee - Fox vs. Falco', col);
+  assert.deepEqual(approvedVods([clear, wrongGame, ambiguous, outside], policy), [clear]);
+  assert.deepEqual(approvedVods([clear, wrongGame, ambiguous]), [wrongGame, ambiguous]);
+  assert.throws(() => readVodPolicies({ schemaVersion: 1, games: { melee: { invalid: { name: 'Invalid' } } } }), /Invalid VOD channel/);
+});
+
+test('keeps Rivals II VODs separate from other games and the original Rivals', async () => {
+  const { readVodPolicies } = await import('../shared/vods.mjs');
+  const channel = 'UCU5wPYxwEmWFtN87zTwFGhw';
+  const policy = readVodPolicies({
+    schemaVersion: 1, games: { roa2: { [channel]: { name: 'Rivals Esports', requireGameTag: true } } },
+  }).roa2;
+  const rivals = video('abcdefghijk', 'Rivals of Aether II - CakeAssault vs. Plup', channel);
+  const first = video('bcdefghijkl', 'Rivals of Aether - CakeAssault vs. Penguin', channel);
+  const melee = video('cdefghijklm', 'Melee Singles - Zain vs. Mango', channel);
+  assert.deepEqual(approvedVods([rivals, first, melee], policy), [rivals]);
+});

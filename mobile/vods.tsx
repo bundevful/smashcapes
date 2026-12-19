@@ -1,10 +1,13 @@
+import { games } from '../shared/games.mjs';
 import React, { useMemo, useState } from 'react';
 import { Linking, Platform, Text, TextInput, View } from 'react-native';
 import type { Period, Venue } from './api';
 import type { ImportedEvent } from '../shared/startgg.mjs';
-import { findPlayerVods, vodChannels } from '../shared/vods.mjs';
+import { findPlayerVods } from '../shared/vods.mjs';
 import type { VodSet } from '../shared/vods.mjs';
 import { Button, Dropdown, Panel, RemoteArt, showDate, styles, theme } from './ui';
+import { useGame } from './game';
+import { useVodChannels } from './vod-channels';
 import { saveYouTubeKey, useVodSearch, useYouTubeKey } from './youtube-search';
 
 export const vodUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
@@ -13,6 +16,9 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
   playerId: string; playerTag: string; events: ImportedEvent[]; period: Period; venue: Venue;
   active: boolean; refreshSince: number; openSet: (id: string) => void;
 }) {
+  const game = useGame();
+  const { policy, loading: loadingChannels } = useVodChannels(game, active, refreshSince);
+  const vodChannels = policy.channels;
   const [selected, setSelected] = useState('');
   const [draftKey, setDraftKey] = useState('');
   const [keyError, setKeyError] = useState('');
@@ -27,10 +33,10 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
   const tournaments = [...new Set(history.map(event => event.tournament).filter(Boolean))];
   const eventFilter = tournaments.includes(selected) ? selected : '';
   const scope = eventFilter ? [eventFilter] : tournaments.slice(0, web ? 2 : 3);
-  const channelQuery = eventFilter ? `${eventFilter} ${playerTag}` : playerTag;
+  const channelQuery = [eventFilter, playerTag, games[game].vodSearchName].filter(Boolean).join(' ');
   const queries = [...Object.keys(vodChannels).map(channel => ({ channel, text: channelQuery })),
-    ...scope.map(event => `${event} ${playerTag}`)];
-  const replaySearch = useVodSearch(queries, active, refreshSince);
+    ...scope.map(event => [event, playerTag, games[game].vodSearchName].filter(Boolean).join(' '))];
+  const replaySearch = useVodSearch(queries, active && !loadingChannels, policy, refreshSince);
   const rows = useMemo(() => {
     const sets: VodSet[] = [];
     for (const event of history) {
@@ -83,10 +89,11 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
           options={[{ value: '', label: 'All tournaments' }, ...tournaments.map(event => ({ value: event, label: event }))]} />}
         {web && !editingKey && <Button label="Change YouTube key" onPress={() => setEditingKey(true)} />}
       </View>
-      {replaySearch.loading && <Text accessibilityLiveRegion="polite" style={styles.muted}>Searching the approved channels…</Text>}
+      {(loadingChannels || replaySearch.loading) && <Text accessibilityLiveRegion="polite" style={styles.muted}>Searching the approved channels…</Text>}
       {replaySearch.error && <Text style={styles.lossText}>YouTube search is unavailable. Try reopening VODs in a moment.</Text>}
-      {!rows.length && !replaySearch.loading && !replaySearch.error &&
-        <Text style={styles.muted}>{tournaments.length ? 'No matching replays found for these tournaments.' : 'No matching replays found on the approved channels.'}</Text>}
+      {!rows.length && !loadingChannels && !replaySearch.loading && !replaySearch.error &&
+        <Text style={styles.muted}>{!Object.keys(vodChannels).length ? 'No approved channels available for this game.' :
+          tournaments.length ? 'No matching replays found for these tournaments.' : 'No matching replays found on the approved channels.'}</Text>}
     </>}
     {rows.map(({ video, event, at, match }) => <View key={video[0]} style={[styles.panel, { padding: 9, gap: 8 }]}>
       <View style={styles.profileIdentity}>

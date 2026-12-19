@@ -1,6 +1,6 @@
 # Smashcapes
 
-A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate. The top-left menu opens your start.gg profile, event history, the fighter roster, Tier Lists, and Saved. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
+A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate, Super Smash Bros. Melee, and Rivals of Aether II. Choose a game in the top-left menu to change your start.gg profile stats, fighter roster, and Tier Lists. **My events** can show one game or the combined schedule. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
 
 ## Start.gg account setup
 
@@ -30,9 +30,11 @@ Use `npm run web` for the browser preview. A developer token can be entered in t
 
 Tier Lists reads the Smashcapes data project's `index.json` and opens individual publications on demand. The category dropdown includes Rankings, Matchups, and Match Play. Use the fighter and topic filters to find specific publications, or browse them from the relevant fighter's page. Open any publication to save it. Use Refresh in the top-right options menu to update the current view.
 
-To publish a new entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs` there. Categories are defined in `library-categories.json`. The existing `tier_lists/` and `matchup_charts/` documents still work. Keep document IDs stable so existing bookmarks can reopen them.
+To publish an Ultimate entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs`. For Melee and Rivals II, use `melee/publications/` or `roa2/publications/` and pass `melee` or `roa2` to the script. All catalogs use the categories in `library-categories.json`. Game-specific catalog folders also support `tier_lists/`, `matchup_charts/`, and `fighters/`. Keep document IDs stable so existing bookmarks can reopen them.
 
-New documents use `schemaVersion: 1`, `game: "ssbu"`, a unique slug `id`, `title`, `author`, `publishedAt` (YYYY-MM-DD), and one or more `categoryIds`. Optional fields include `sourceUrl`, `summary`, `fighterIds` using roster IDs, and `tags` for moves, mechanics, and situations.
+New documents use `schemaVersion: 1`, `game: "ssbu"`, `game: "melee"`, or `game: "roa2"`, a unique slug `id`, `title`, `author`, `publishedAt` (YYYY-MM-DD), and one or more `categoryIds`. Optional fields include `sourceUrl`, `summary`, `fighterIds` using roster IDs, and `tags` for moves, mechanics, and situations.
+
+Add an optional `description` (up to 6,000 characters) to explain a publication above its content and an optional `caption` (up to 600 characters) for a note below it. Both are plain text in the publication JSON, and both work with rankings, matchup charts, and Match Play publications. The `summary` appears in the catalog and serves as the description when the publication has no `description`.
 
 | Type | Content |
 | --- | --- |
@@ -40,7 +42,9 @@ New documents use `schemaVersion: 1`, `game: "ssbu"`, a unique slug `id`, `title
 | `table` | `columns` with a `label` and optional `type` (`text`, `number`, `percent`, or `fighter`), and `rows` with cells in the same order. Use `null` for an unknown value. |
 | `guide` | `blocks` of type `text` (optional `heading` and required `text`), `tier-board`, or `table`. Use text blocks for conditions and reasoning alongside the data. |
 
-An optional `fighterProfiles` array can list files under `fighters/`. Each document uses `schemaVersion: 1`, `type: "fighter-profile"`, `game: "ssbu"`, and a `fighterId`. Optional arrays accept `players` with `tag`, `playerId`, `detail`, and `sourceUrl`, `results` with `label`, `eventId`, and `url`, and `links` with `label` and `url`. Player and event IDs are start.gg IDs.
+An optional `fighterProfiles` array can list files under a catalog's `fighters/` folder. Each document uses `schemaVersion: 1`, `type: "fighter-profile"`, the matching `game`, and a `fighterId`. Optional arrays accept `players` with `tag`, `playerId`, `detail`, and `sourceUrl`, `results` with `label`, `eventId`, and `url`, and `links` with `label` and `url`. Player and event IDs are start.gg IDs.
+
+Edit `vod_channels.json` in the data repository to approve YouTube channels per game. Under `games.ssbu`, `games.melee`, or `games.roa2`, use the channel's stable `UC…` ID as the key and give it a `name`. Set `requireGameTag: true` for a mixed-game channel when only videos that identify the game in the title should appear. The app checks the video's actual channel ID and caches the last valid list for offline use.
 
 ## Assets and stats
 
