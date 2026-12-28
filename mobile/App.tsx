@@ -14,27 +14,29 @@ import type { Credentials } from './credentials';
 import { BracketViewer, EventScreen, TournamentScreen, TournamentsScreen } from './event-screens';
 import { ProfileScreen } from './profile-screen';
 import { CompareScreen } from './profile-insights';
-import { SavedProvider, SavedScreen } from './saved';
+import { SavedProvider, SavedScreen, StarIcon } from './saved';
 import { SetScreen } from './set-screen';
-import { FightersScreen, FighterScreen, FighterTierScreen, TierListsScreen } from './fighter-screens';
+import { FightersScreen, FighterScreen, FighterTierScreen } from './fighter-screens';
+import { CommunityTierPostScreen, TierLibrary } from './tier-library';
 import { useFighterCatalog } from './fighter-catalog-cache';
 import type { PublicationType } from './fighter-catalog';
-import { useNavigationDrawer } from './use-navigation-drawer';
+import { HorizontalScroll, useNavigationDrawer } from './use-navigation-drawer';
 import { fighterId } from './fighters';
 import { Avatar, Button, Dropdown, Message, Panel, styles, theme } from './ui';
 import { readAccount } from '../shared/account-data.mjs';
 import type { Account } from '../shared/account-data.mjs';
-import type { CachedRequest } from './query-cache';
 import { PageRefresh } from './page-refresh';
+import { ActionItems, PageActions } from './context-actions';
+import type { ContextAction } from './context-actions';
 import { readCacheFile, writeCacheFile } from './cache-storage';
-import { defaultSecondaryThreshold } from '../shared/character-roles.mjs';
+import { defaultSecondaryThreshold, defaultPocketThreshold } from '../shared/character-roles.mjs';
 
-type Link = { account: Account; request: CachedRequest };
+type Link = { account: Account; request: ReturnType<typeof createAccountRequest> };
 type Section = 'profile' | 'events' | 'fighters' | 'tier-lists' | 'saved';
 type Destination = { type: 'player' | 'scout' | 'tournament' | 'event' | 'bracket' | 'set' | 'compare' | 'fighter' |
-  'tier-list' | 'fighter-publications' | 'matchup-chart' | 'publication'; id: string; game: GameKey; pool?: string };
+  'tier-list' | 'fighter-publications' | 'matchup-chart' | 'publication' | 'community-tier-post'; id: string; game: GameKey; pool?: string };
 
-const thresholds = ['5', '10', '15', '20', '25'].map(value => ({ value, label: `${value}%` }));
+const thresholds = ['1', '2', '3', '5', '10', '15', '20', '25'].map(value => ({ value, label: `${value}%` }));
 const headerHeight = 50;
 const bracketHeaderHeight = 46;
 const headerButtonSize = 40;
@@ -172,7 +174,7 @@ function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
               {item.id === 'profile' ? <View style={local.tabGlyph}>
                 <View style={[local.profileHead, { borderColor: color }]} />
                 <View style={[local.profileBody, { borderColor: color }]} />
-              </View> : item.id === 'saved' ? <Text accessible={false} style={{ color, fontSize: 19, lineHeight: 20 }}>★</Text> :
+              </View> : item.id === 'saved' ? <StarIcon color={color} filled size={19} /> :
                 item.id === 'fighters' ? <View accessible={false} style={local.fighterGlyph}>
                   {[0, 1, 2, 3].map(square => <View key={square} style={[local.fighterSquare, { borderColor: color }]} />)}
                 </View> : item.id === 'tier-lists' ? <View accessible={false} style={local.tabGlyph}>
@@ -198,8 +200,10 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   const [stack, setStack] = useState<Destination[]>([]);
   const [menu, setMenu] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [pocketThreshold, setPocketThreshold] = useState(defaultPocketThreshold);
   const [threshold, setThreshold] = useState(defaultSecondaryThreshold);
   const refresh = useRef<(() => void) | null>(null);
+  const pageActions = useRef<(() => ContextAction[]) | null>(null);
   const preferenceWrites = useRef(Promise.resolve());
   const gameWrites = useRef(Promise.resolve());
   const changedGame = useRef(false);
@@ -212,6 +216,9 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
     void readCacheFile('active-game').then(saved => {
       if (current && !changedGame.current) setGame(isGame(saved) ? saved : defaultGame);
     }).catch(() => { if (current && !changedGame.current) setGame(defaultGame); });
+    void readCacheFile('pocket-threshold').then(saved => {
+      if (current && saved && thresholds.some(option => option.value === saved)) setPocketThreshold(Number(saved));
+    }).catch(() => {});
     void readCacheFile('preferences').then(saved => {
       if (current && saved && thresholds.some(option => option.value === saved)) setThreshold(Number(saved));
     }).catch(() => {});
@@ -245,7 +252,7 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   const back = () => setStack(previous => previous.slice(0, -1));
   const push = (type: Destination['type'], id: string, pool?: string, destinationGame: GameKey = activeGame) => {
     if (type === 'fighter' || type === 'fighter-publications' ? fighterId(id, destinationGame) !== id :
-      type === 'tier-list' || type === 'matchup-chart' || type === 'publication' ? !/^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) : !/^\d{1,18}$/.test(id)) return;
+      type === 'tier-list' || type === 'matchup-chart' || type === 'publication' || type === 'community-tier-post' ? !/^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) : !/^\d{1,18}$/.test(id)) return;
     setStack(items => items.at(-1)?.type === type && items.at(-1)?.id === id && items.at(-1)?.pool === pool && items.at(-1)?.game === destinationGame ? items : [...items, { type, id, pool, game: destinationGame }]);
   };
   const openPlayer = (id: string) => push('player', id);
@@ -263,10 +270,11 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   const openFighterPublications = (id: string) => push('fighter-publications', id);
   const openPublication = (type: PublicationType, id: string) =>
     push(type === 'tier-list' || type === 'matchup-chart' ? type : 'publication', id);
+  const openCommunity = (id: string) => push('community-tier-post', id);
   const viewer = link.account.player;
 
   function profile(id: string, active: boolean, initialTab?: 'Scout') {
-    return <ProfileScreen active={active} threshold={threshold} key={id} id={id} request={link.request}
+    return <ProfileScreen active={active} threshold={threshold} pocketThreshold={pocketThreshold} key={id} id={id} request={link.request}
       viewerId={viewer?.id} initialTab={initialTab} openPlayer={openPlayer} openEvent={openEvent} openSet={openSet} openCompare={openCompare}
       openFighter={openFighter} />;
   }
@@ -285,7 +293,11 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
       case 'tier-list':
       case 'matchup-chart':
       case 'publication': return <FighterTierScreen {...route} catalog={catalog} openFighter={openFighter} type={item.type} />;
-      case 'fighter-publications': return <TierListsScreen active={active} catalog={catalog} initialFighter={item.id} openPublication={openPublication} />;
+      case 'community-tier-post': return <CommunityTierPostScreen {...route} accountId={link.account.id}
+        accessToken={link.request.accessToken} openFighter={openFighter} openPlayer={openPlayer} back={back} />;
+      case 'fighter-publications': return <TierLibrary active={active} catalog={catalog} initialFighter={item.id}
+        accountId={link.account.id} accessToken={link.request.accessToken} request={link.request} openPlayer={openPlayer}
+        openPublication={openPublication} openCommunity={openCommunity} />;
       case 'player': return profile(item.id, active);
       case 'scout': return profile(item.id, active, 'Scout');
     }
@@ -301,7 +313,8 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   }, [current, drawer.visible, drawer.close]);
 
   return (
-    <PageRefresh.Provider value={refresh}>
+    <HorizontalScroll.Provider value={drawer.scrolling}>
+    <PageRefresh.Provider value={refresh}><PageActions.Provider value={pageActions}>
       <View style={styles.flex} {...drawer.panHandlers}>
         <View style={styles.flex} accessibilityElementsHidden={drawer.visible}
           importantForAccessibility={drawer.visible ? 'no-hide-descendants' : 'auto'} aria-hidden={drawer.visible}>
@@ -332,7 +345,9 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
                 openEvent={openEvent} openTournament={openTournament} /> :
                 section === 'saved' ? <SavedScreen open={(type, id, savedGame) => push(type, id, undefined, savedGame)} /> :
                   section === 'fighters' ? <FightersScreen openFighter={openFighter} /> :
-                    section === 'tier-lists' ? <TierListsScreen active={!current} catalog={catalog} openPublication={openPublication} /> :
+                    section === 'tier-lists' ? <TierLibrary active={!current} catalog={catalog} accountId={link.account.id}
+                      accessToken={link.request.accessToken} request={link.request} openPlayer={openPlayer}
+                      openPublication={openPublication} openCommunity={openCommunity} /> :
                   viewer ? profile(viewer.id, !current) :
                     <Message title="Account connected" detail="This start.gg account has no linked player profile yet." />)}
               </GameContext.Provider>
@@ -354,6 +369,7 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
                 onPress={() => { setMenu(false); refresh.current?.(); }}>
                 <Text style={styles.rowTitle}>Refresh</Text>
               </Pressable>}
+              <ActionItems actions={pageActions.current?.() ?? []} close={() => setMenu(false)} />
               <Pressable accessibilityRole="button" style={local.menuItem} onPress={() => { setMenu(false); setSettings(true); }}>
                 <Text style={styles.rowTitle}>Settings</Text>
               </Pressable>
@@ -375,6 +391,13 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
                   <Text style={[styles.muted, styles.flex]}>Minimum pick share for a secondary</Text>
                   <Dropdown options={thresholds} selected={String(threshold)} onChange={changeThreshold} label="Secondary threshold" />
                 </View>
+                <View style={styles.spaceBetween}>
+                  <Text style={[styles.muted, styles.flex]}>Minimum pick share for a pocket</Text>
+                  <Dropdown options={thresholds} selected={String(pocketThreshold)} label="Pocket threshold" onChange={value => {
+                    setPocketThreshold(Number(value));
+                    preferenceWrites.current = preferenceWrites.current.then(() => writeCacheFile('pocket-threshold', value)).catch(() => {});
+                  }} />
+                </View>
                 <View style={styles.wrap}>
                   <Button label="Done" onPress={() => setSettings(false)} />
                   <Button label="Disconnect" onPress={() => { setSettings(false); disconnect(); }} />
@@ -384,7 +407,8 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
           </View>
         </Modal>
       </View>
-    </PageRefresh.Provider>
+    </PageActions.Provider></PageRefresh.Provider>
+    </HorizontalScroll.Provider>
   );
 }
 

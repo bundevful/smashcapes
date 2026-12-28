@@ -1,0 +1,13 @@
+{
+  "name": "smashcapes-tier-posts",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-20",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "smashcapes-tier-posts",
+      "database_id": "a512b113-36f8-4ace-8c55-9e6b652e8637",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

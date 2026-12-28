@@ -22,7 +22,7 @@ export function readVodPolicies(value) {
   if (value?.schemaVersion !== 1 || !value.games || typeof value.games !== 'object') {
     throw new Error('Invalid VOD channel catalog.');
   }
-  return Object.fromEntries(Object.keys(games).flatMap(game => {
+  const policies = Object.fromEntries(Object.keys(games).flatMap(game => {
     const entries = value.games[game];
     if (entries === undefined) return [];
     if (Array.isArray(entries) || !entries || typeof entries !== 'object' || Object.keys(entries).length > 30) {
@@ -39,6 +39,38 @@ export function readVodPolicies(value) {
     }));
     return [[game, { game, channels, requireGameTag }]];
   }));
+  for (const policy of Object.values(policies)) {
+    policy.sharedGames = {};
+    for (const channel of Object.keys(policy.channels)) {
+      const listed = Object.keys(policies).filter(key => Object.hasOwn(policies[key].channels, channel));
+      if (listed.length > 1) {
+        policy.sharedGames[channel] = listed;
+        if (!policy.requireGameTag.includes(channel)) policy.requireGameTag.push(channel);
+      }
+    }
+  }
+  return policies;
+}
+
+// Shared Smash fighters cannot distinguish Ultimate from Melee on their own.
+const fighterHints = {
+  ssbu: /\b(?:banjo(?: and kazooie)?|bayonetta|bowser jr|byleth|charizard|chrom|cloud|corrin|daisy|dark pit|dark samus|diddy kong|duck hunt|greninja|hero|incineroar|inkling|isabelle|ivysaur|joker|kazuya|ken|king dedede|king k rool|little mac|lucario|lucas|lucina|mega man|megaman|meta knight|mii (?:brawler|gunner|swordfighter)|min min|mythra|olimar|pac man|pacman|palutena|piranha plant|pit|pokemon trainer|pyra|richter|ridley|rob|robin|rosalina|ryu|sephiroth|shulk|simon|snake|sonic|sora|squirtle|steve|terry|toon link|villager|wii fit trainer|wolf|zero suit samus|zss|aegis)\b/,
+  melee: /\b(?:dr mario|mario|luigi|bowser|peach|yoshi|donkey kong|captain falcon|ganondorf|falco|fox|ness|ice climbers|kirby|samus|zelda|sheik|link|pichu|pikachu|jigglypuff|mewtwo|mr game and watch|marth|roy)\b/,
+  roa2: /\b(?:absa|burnette|clairen|etalus|fleet|forsburn|galvan|gouie|kragg|la reina|lareina|loxodont|maypul|olympia|orcane|ranno|slade|wrastor|zetterburn)\b/,
+};
+
+function matchesGame(title, game, candidates) {
+  const marked = Object.keys(gameMarkers).filter(key => gameMarkers[key].test(title));
+  if (marked.length) return marked.length === 1 && marked[0] === game;
+  if (/\brivals of aether\b/i.test(title)) return false;
+  const text = normalize(title);
+  const ultimate = fighterHints.ssbu.test(text);
+  const smash = ultimate || fighterHints.melee.test(text);
+  const rivals = fighterHints.roa2.test(text);
+  if (rivals) return !smash && game === 'roa2';
+  if (ultimate) return game === 'ssbu';
+  if (!candidates) return !smash || game !== 'roa2';
+  return smash && game !== 'roa2' && !(candidates.includes('ssbu') && candidates.includes('melee'));
 }
 
 export function fallbackVodPolicy(game = defaultGame) {
@@ -51,8 +83,7 @@ export function approvedVods(rows, policy = fallbackVodPolicy()) {
   return rows.filter(row => Array.isArray(row) && typeof row[0] === 'string' && videoId.test(row[0]) &&
     typeof row[1] === 'string' && Object.hasOwn(channels, row[1]) && typeof row[2] === 'string' && row[2].length <= 300 &&
     !otherFormats.test(row[2]) &&
-    !Object.entries(gameMarkers).some(([key, marker]) => key !== game && marker.test(row[2])) &&
-    (!requireGameTag.includes(row[1]) || gameMarkers[game].test(row[2])));
+    matchesGame(row[2], game, requireGameTag.includes(row[1]) ? policy.sharedGames?.[row[1]] ?? Object.keys(games) : null));
 }
 
 export function mergeChannelVods(policy, ...lists) {

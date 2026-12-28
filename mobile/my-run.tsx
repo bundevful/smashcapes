@@ -17,14 +17,13 @@ export function MyRun({ entry, id, revision, request, openScout, openSet, openPo
 }) {
   const [run, setRun] = useState<Awaited<ReturnType<typeof readMyRun>> | null>(null);
   const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
     setError('');
     void readMyRun(request, id, entry.id, () => !current).then(data => { if (current) setRun(data); })
       .catch(err => { if (current) setError(err.message); });
     return () => { current = false; };
-  }, [request, id, entry.id, revision, retry]);
+  }, [request, id, entry.id, revision]);
 
   const next = run?.next;
   const opponent = next ? opponentOf(next, entry.id) : null;
@@ -38,7 +37,7 @@ export function MyRun({ entry, id, revision, request, openScout, openSet, openPo
       </Pressable>)}
       {!entry.seed && !entry.pools.length && <Text style={styles.muted}>Registered</Text>}
     </Panel>
-    {!!error && <Message title="Could not load your sets" detail={error} action={() => setRetry(value => value + 1)} />}
+    {!!error && <Message title="Could not load your sets" detail={error} />}
     {!run && !error && <Message title="Loading your run" loading />}
     {!!next && !!opponent && <Panel title={next.state === 2 ? 'Set in progress' : 'Next scheduled set'}>
       <PlayerName tag={opponent.name} prefix={opponent.prefix} />

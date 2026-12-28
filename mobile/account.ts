@@ -26,11 +26,11 @@ export const beginConnection = (signal?: AbortSignal) => gateway<OAuthAttempt>('
 export const pollConnection = (ticket: string, signal: AbortSignal) =>
   gateway<Credentials | { pending: true }>('result', ticket, signal);
 
-export function createAccountRequest(initial: Credentials): CachedRequest {
+export function createAccountRequest(initial: Credentials): CachedRequest & { accessToken: () => Promise<string> } {
   let credentials = initial;
   let request = createStartggClient(credentials.accessToken);
   let refreshing: Promise<void> | null = null;
-  const network: Request = async (query, variables) => {
+  async function accessToken() {
     if (credentials.refreshToken && (credentials.expiresAt ?? 0) <= Date.now() + 60_000) {
       refreshing ??= gateway<Credentials>('refresh', credentials.refreshToken).then(async result => {
         credentials = { ...result, cacheScope: initial.cacheScope };
@@ -39,7 +39,11 @@ export function createAccountRequest(initial: Credentials): CachedRequest {
       }).finally(() => { refreshing = null; });
       await refreshing;
     }
+    return credentials.accessToken;
+  }
+  const network: Request = async (query, variables) => {
+    await accessToken();
     return request(query, variables);
   };
-  return createQueryCache(initial.cacheScope ?? 'legacy', network);
+  return Object.assign(createQueryCache(initial.cacheScope ?? 'legacy', network), { accessToken });
 }

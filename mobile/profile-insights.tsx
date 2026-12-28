@@ -5,6 +5,7 @@ import type { Period, Player, Profile, SetResult, Venue } from './api';
 import { buildDirectory, deviceProfile, mergeEvents } from '../shared/device-index.mjs';
 import { playerLookup, readPlayerHistory } from '../shared/player-history.mjs';
 import type { ImportedEvent } from '../shared/startgg.mjs';
+import { usePageActions } from './context-actions';
 import { usePageRefresh } from './page-refresh';
 import { emptyHistoryLabel, hasPlayedSets, periods, venues } from './profile-filters';
 import type { CachedRequest } from './query-cache';
@@ -156,6 +157,10 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
       }) : undefined).then(() => setIssue(value => value + 1));
   });
 
+  usePageActions(active, left?.nextPage || right?.nextPage ? [
+    { label: 'Load older sets', disabled: readingOlder, run: () => { void loadOlder(); } },
+  ] : []);
+
   async function loadOlder() {
     if (readingOlder) return;
     setReadingOlder(true);
@@ -204,7 +209,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
 
   return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll} keyboardShouldPersistTaps="handled">
     <Text accessibilityRole="header" style={styles.profileTitle}>Compare</Text>
-    {!!leftError && <Message title="Could not load player" detail={leftError} action={() => setIssue(value => value + 1)} />}
+    {!!leftError && <Message title="Could not load player" detail={leftError} />}
     {!left && !leftError && <Message title="Loading player history" loading />}
     <Panel title="Choose a player">
       {!!opponentChoices.length && <Dropdown
@@ -234,11 +239,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
             <Text style={styles.small}>{historyLabel(history, profile)}</Text>
           </View>)}
       </View>
-      {(!!left.nextPage || !!right.nextPage) && <View style={styles.fighter}>
-        <Text style={styles.small}>Comparison covers the history loaded so far.</Text>
-        <Button label={readingOlder ? 'Loading history…' : 'Load older sets'} disabled={readingOlder} onPress={() => { void loadOlder(); }} />
-        {!!olderError && <Text style={styles.lossText}>{olderError}</Text>}
-      </View>}
+      {!!olderError && <Text style={styles.lossText}>{olderError}</Text>}
       {hasPlayedSets(a) && hasPlayedSets(b) && <Panel title="Head-to-head" detail={head ? `${left.player.tag} ${record(head)} ${right.player.tag}` : undefined}>
         {head ? head.recent.map(set => <SetRow key={set.id} set={set} openSet={openSet} />)
           : <Text style={styles.muted}>No head-to-head sets in this sample.</Text>}

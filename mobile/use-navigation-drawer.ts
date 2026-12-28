@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, useWindowDimensions } from 'react-native';
 
-const openGutter = 36;
+export const HorizontalScroll = createContext<React.MutableRefObject<boolean> | null>(null);
+
 const dragThreshold = 9;
 const settleDistance = 0.35;
 const flickVelocity = 0.55;
 
-export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
+export function useNavigationDrawer(allowSwipe: boolean, edgeTop: number) {
   const { width: windowWidth } = useWindowDimensions();
   const width = Math.min(304, windowWidth * 0.85);
   const progress = useRef(new Animated.Value(0)).current;
@@ -14,6 +15,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
   const dragStart = useRef(0);
   const touchStart = useRef({ x: 0, y: 0 });
   const dragDistance = useRef(0);
+  const scrolling = useRef(false);
   const mode = useRef<'closed' | 'opening' | 'open' | 'closing' | 'dragging'>('closed');
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const reduced = useRef(false);
@@ -66,6 +68,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
     };
     return PanResponder.create({
       onStartShouldSetPanResponderCapture: ({ nativeEvent }) => {
+        scrolling.current = false;
         if ((nativeEvent.touches?.length ?? 1) === 1) {
           touchStart.current = { x: nativeEvent.pageX, y: nativeEvent.pageY };
         }
@@ -76,7 +79,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
         const dx = nativeEvent.pageX - x;
         const dy = nativeEvent.pageY - y;
         if (gesture.numberActiveTouches > 1 || Math.abs(dx) < dragThreshold || Math.abs(dx) <= Math.abs(dy) * 1.4) return false;
-        if (mode.current === 'closed') return allowEdgeSwipe && dx > 0 && x <= openGutter && y > edgeTop;
+        if (mode.current === 'closed') return allowSwipe && !scrolling.current && dx > 0 && y > edgeTop;
         return dx < 0 && (mode.current === 'open' || mode.current === 'opening');
       },
       onPanResponderGrant: ({ nativeEvent }) => {
@@ -98,7 +101,7 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
       onPanResponderTerminate: () => settle(dragStart.current >= 0.5),
       onPanResponderTerminationRequest: () => false,
     });
-  }, [allowEdgeSwipe, edgeTop, progress, settle, width]);
+  }, [allowSwipe, edgeTop, progress, settle, width]);
 
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;
@@ -129,5 +132,5 @@ export function useNavigationDrawer(allowEdgeSwipe: boolean, edgeTop: number) {
     };
   }, [close, visible]);
 
-  return { width, progress, visible, open, close, panHandlers: pan.panHandlers };
+  return { width, progress, visible, open, close, scrolling, panHandlers: pan.panHandlers };
 }

@@ -87,3 +87,26 @@ test('keeps Rivals II VODs separate from other games and the original Rivals', a
   const melee = video('cdefghijklm', 'Melee Singles - Zain vs. Mango', channel);
   assert.deepEqual(approvedVods([rivals, first, melee], policy), [rivals]);
 });
+
+test('shared channels use fighter evidence only when it separates the games', async () => {
+  const { readVodPolicies } = await import('../shared/vods.mjs');
+  const channels = { [vg]: { name: 'Tournament stream' } };
+  const policies = readVodPolicies({ schemaVersion: 1, games: { ssbu: channels, melee: channels, roa2: channels } });
+  const ultimate = video('abcdefghijk', 'Regional - Sky (Dark Pit) vs. Violet (Fox)', vg);
+  const rivals = video('bcdefghijkl', 'Regional - Sky (La Reina) vs. Violet (Kragg)', vg);
+  const ambiguous = video('cdefghijklm', 'Regional - Fox vs. Falco', vg);
+  const melee = video('defghijklmn', 'Melee - Fox vs. Falco', vg);
+  const mixed = video('efghijklmno', 'Regional - Clairen vs. Sora', vg);
+  const rows = [ultimate, rivals, ambiguous, melee, mixed];
+  assert.deepEqual(approvedVods(rows, policies.ssbu), [ultimate]);
+  assert.deepEqual(approvedVods(rows, policies.roa2), [rivals]);
+  assert.deepEqual(approvedVods(rows, policies.melee), [melee]);
+  const pair = readVodPolicies({ schemaVersion: 1, games: { melee: channels, roa2: channels } });
+  assert.deepEqual(approvedVods(rows, pair.melee), [ambiguous, melee]);
+});
+
+test('excludes Rivals II replays from Ultimate even when the channel is listed only for Ultimate', () => {
+  const rivals = video('abcdefghijk', 'Gamer Guild #5: Sergal (Olympia / Forsburn) Vs Clover (Clairen / Zetterburn) | Winners Round 1', wal);
+  const ultimate = video('bcdefghijkl', 'Gamer Guild #4: Clover (Pit) vs. Julls (Kazuya / Terry) | Losers Round 1', wal);
+  assert.deepEqual(approvedVods([rivals, ultimate]), [ultimate]);
+});

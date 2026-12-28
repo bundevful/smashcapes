@@ -8,6 +8,7 @@ import { discoverTournaments, readAttendees, readCompleteBracket, readEventDetai
 import type { Account, AccountEvent, Attendee, BracketMatch, DiscoverArea, EventDetails, LiveSet, MyEntry, MatchSlot, Page, Phase, TournamentDetails } from '../shared/account-data.mjs';
 import { bracketMetrics, layoutBracket, publishedBracketMatches } from '../shared/bracket-layout.mjs';
 import type { CachedRequest } from './query-cache';
+import { usePageActions } from './context-actions';
 import { usePageRefresh } from './page-refresh';
 import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, PlayerName, RemoteArt, count, showDate, startgg, styles, theme } from './ui';
 
@@ -120,7 +121,7 @@ export function TournamentsScreen(props: EventsProps) {
   const [tab, setTab] = useState<typeof eventCategories[number]['value']>('discover');
   const [openedMine, setOpenedMine] = useState(false);
   return <View style={styles.flex}>
-    <View style={styles.profileScroll}>
+    <View style={[styles.profileScroll, { paddingBottom: 0 }]}>
       <Text accessibilityRole="header" style={styles.profileTitle}>Tournaments</Text>
       <CategoryTabs options={eventCategories} selected={tab} onChange={next => {
         setTab(next);
@@ -167,7 +168,7 @@ function DiscoverTournaments({ request, openTournament, active }: DiscoverProps)
   const area = useMemo<DiscoverArea | undefined>(() => mode === 'world' ? {} : mode === 'country'
     ? country ? { country } : undefined
     : coordinates ? { nearby: { coordinates, radius: Number(radius) } } : undefined, [mode, country, coordinates, radius]);
-  return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll} keyboardShouldPersistTaps="handled">
+  return <ScrollView style={styles.flex} contentContainerStyle={[styles.profileScroll, { paddingTop: 15 }]} keyboardShouldPersistTaps="handled">
     <View style={styles.wrap}>
       <Dropdown label="Game" options={gameOptions} selected={scope} onChange={setScope} />
       <Dropdown label="Area" options={areaOptions} selected={mode} onChange={setMode} />
@@ -202,7 +203,7 @@ function DiscoverResults({ game, area, request, openTournament, active }: Discov
       gameKeys={item.games} open={() => openTournament(item.id)}
       subtitle={[showDate(item.at), item.online ? 'Online' : item.location].filter(Boolean).join(' · ')}
       detail={[item.distanceKm === undefined ? '' : `≈ ${item.distanceKm} km`, item.registrationOpen ? 'Registration open' : ''].filter(Boolean).join(' · ')} />)}
-    {!!results.error && <Message title="Could not discover tournaments" detail={results.error} action={results.items.length ? () => { void results.more(); } : results.reload} />}
+    {!!results.error && <Message title="Could not discover tournaments" detail={results.error} action={results.items.length ? () => { void results.more(); } : undefined} />}
     {results.loading && !results.items.length && <Text style={styles.muted}>Loading upcoming tournaments…</Text>}
     {!results.loading && !results.error && !results.items.length && !results.nextPage && <Text style={styles.muted}>No upcoming tournaments found for these filters.</Text>}
     {!!results.nextPage && !results.loading && !results.error && <Button label="More tournaments" onPress={() => { void results.more(); }} />}
@@ -233,7 +234,7 @@ function MyEvents({ account, request, openEvent, openTournament, active }: Event
   usePageRefresh(active, () => { void refresh(); });
 
   return (
-    <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}>
+    <ScrollView style={styles.flex} contentContainerStyle={[styles.profileScroll, { paddingTop: 15 }]}>
       <View style={styles.wrap}>
         <Dropdown label="Game" options={gameOptions} selected={scope} onChange={setScope} />
       </View>
@@ -246,7 +247,7 @@ function MyEvents({ account, request, openEvent, openTournament, active }: Event
       </Panel>
       <Panel title="Past tournaments">
         {history.loading && !recent.length && <Text style={styles.muted}>Loading past tournaments…</Text>}
-        {!!history.error && <Message title="Could not load tournament history" detail={history.error} action={history.reload} />}
+        {!!history.error && <Message title="Could not load tournament history" detail={history.error} />}
         {!history.loading && !history.error && !recent.length && <Text style={styles.muted}>No past tournaments found.</Text>}
         <MyTournamentCards events={recent} openTournament={openTournament} openEvent={openEvent} />
         {history.nextPage && <Button label={history.loading ? 'Loading…' : 'More past tournaments'}
@@ -293,11 +294,11 @@ export function TournamentScreen({ id, request, openEvent, active }: Omit<Events
   const refresh = () => { void request.invalidate({ SmashcapesTournamentDetails: { id } }).then(() => setRevision(n => n + 1)); };
   usePageRefresh(active, refresh);
   if (!data) return <View style={styles.profileScroll}>{error
-    ? <Message title="Could not open this tournament" detail={error} action={refresh} />
+    ? <Message title="Could not open this tournament" detail={error} />
     : <Message title="Loading tournament" loading />}</View>;
 
   const place = data.venue || data.location;
-  const address = data.coordinates?.join(',') || data.address || place;
+  const address = [data.address || data.venue, data.location].filter(Boolean).join(', ');
   const dates = [...new Set([data.at, data.ends].filter(Boolean).map(showDate))];
   const longDescription = data.description.length > 320 || data.description.split('\n').length > 4;
   return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}>
@@ -352,11 +353,11 @@ function Attendees({ request, eventId, openPlayer, revision }: {
   revision: number; request: CachedRequest; eventId: string; openPlayer: (id: string) => void;
 }) {
   const read = useCallback((page: number) => readAttendees(request, eventId, page), [request, eventId, revision]);
-  const { items, nextPage, loading, error, more, reload } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read);
   return <Panel title="Attendees">
     {items.map(entry => <AttendeeRow key={entry.id} entry={entry} openPlayer={openPlayer} />)}
     {loading && !items.length && <Message title="Loading attendees" loading />}
-    {error && <Message title="Could not load attendees" detail={error} action={items.length ? () => { void more(); } : reload} />}
+    {error && <Message title="Could not load attendees" detail={error} action={items.length ? () => { void more(); } : undefined} />}
     {!loading && !items.length && !error && <Text style={styles.muted}>There are no published entrants yet.</Text>}
     {nextPage && items.length > 0 && <Button label={loading ? 'Loading…' : 'Load more attendees'} disabled={loading} onPress={() => { void more(); }} />}
   </Panel>;
@@ -458,6 +459,8 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
     if (!loading) void request.invalidate({ SmashcapesBracket: { id: groupId } }).then(() => setRevision(value => value + 1));
   });
 
+  usePageActions(active, [{ label: 'Bracket options', run: () => setShowControls(true) }]);
+
   const byId = new Map(items.map(item => [item.id, item]));
   const term = search.trim().toLocaleLowerCase();
   const matching = new Set(term ? layout.cards.filter(({ match }) => match.slots.some(({ entrant, seed }) =>
@@ -491,7 +494,7 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
       </View>
     </Modal>
     {loading && <Message title={countLoaded ? `Loading bracket · ${countLoaded} sets` : 'Loading complete bracket'} loading />}
-    {error && <Message title="Could not load bracket" detail={error} action={() => setRevision(value => value + 1)} />}
+    {error && <Message title="Could not load bracket" detail={error} />}
     {!loading && !error && !layout.cards.length && <Text style={styles.muted}>{items.length ? 'No published matches on this side.' : 'The bracket has no published matches yet.'}</Text>}
     {!!layout.cards.length && <>
       <BracketViewport width={layout.width} height={layout.height} camera={camera}>
@@ -500,9 +503,9 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
           </Text>)}
           {layout.rounds.map(round => <Text accessibilityRole="header" key={round.key}
             numberOfLines={1} style={[local.roundTitle, { left: round.x, top: round.y }]}>{round.title}</Text>)}
-          {layout.connections.map(line => {
+          {layout.connections.filter(line => !line.alternative).map(line => {
             const mid = Math.floor((line.x1 + line.x2) / 2);
-            const color = line.alternative ? '#856779' : '#638ba4';
+            const color = '#638ba4';
             return <View key={line.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
               <View style={[local.line, { backgroundColor: color, left: line.x1, top: line.y1, width: mid - line.x1, height: 1 }]} />
               <View style={[local.line, { backgroundColor: color, left: mid, top: Math.min(line.y1, line.y2), width: 1, height: Math.abs(line.y1 - line.y2) + 1 }]} />
@@ -530,7 +533,6 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
           })}
       </BracketViewport>
     </>}
-    <View style={local.bracketOptions}><Button label={term ? `Options · ${matching.size}` : 'Bracket options'} onPress={() => setShowControls(true)} /></View>
   </View>;
 }
 
@@ -572,11 +574,11 @@ function BracketPhase({ phase, request, openPlayer, openSet, active, live, initi
 
 function Seeding({ phaseId, request, openPlayer, revision }: { revision: number; phaseId: string; request: CachedRequest; openPlayer: (id: string) => void }) {
   const read = useCallback((page: number) => readPhaseSeeds(request, phaseId, page), [request, phaseId, revision]);
-  const { items, nextPage, loading, error, more, reload } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read);
   const seeds = [...items].sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity));
   return <View style={styles.sections}>
     {loading && !seeds.length && <Text style={styles.muted}>Loading published seeding…</Text>}
-    {error && <Message title="Could not load seeding" detail={error} action={reload} />}
+    {error && <Message title="Could not load seeding" detail={error} />}
     {!loading && !error && !seeds.length && <Text style={styles.muted}>Seeding is unavailable for this phase.</Text>}
     {seeds.map(row => row.entrant && <View key={row.id} style={local.seedRow}>
       <Text style={local.seedNumber}>{row.seed != null ? `#${row.seed}` : '—'}</Text>
@@ -624,7 +626,7 @@ function Results({ request, id, revision, openPlayer }: {
   request: CachedRequest; id: string; revision: number; openPlayer: (id: string) => void;
 }) {
   const read = useCallback((page: number) => readEventResults(request, id, page), [request, id, revision]);
-  const { items, nextPage, loading, error, more, reload } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read);
   const [characters, setCharacters] = useState<Record<string, string>>({});
   const entrants = items.map(item => item.id).join(',');
   useEffect(() => {
@@ -638,7 +640,7 @@ function Results({ request, id, revision, openPlayer }: {
   if (!items.length && !loading && !error) return null;
   return <Panel title="Results">
     {loading && !items.length && <Message title="Loading placements" loading />}
-    {error && <Message title="Could not load placements" detail={error} action={items.length ? () => { void more(); } : reload} />}
+    {error && <Message title="Could not load placements" detail={error} action={items.length ? () => { void more(); } : undefined} />}
     <View style={local.podium}>
       {items.filter(item => item.placement <= 3).map(item => {
         const player = item.players[0];
@@ -699,7 +701,7 @@ export function BracketViewer({ id, active, request, openPlayer, openSet, initia
   const phaseControl = !!event && event.phases.length > 1 && <Dropdown options={event.phases.map(item => ({ value: item.id, label: item.name }))}
     selected={selected?.id ?? phase} onChange={value => { setFocusedPhase(value); setPhase(value); }} label="Bracket phase" />;
   return <View style={styles.flex}>
-    {error && <Message title="Could not load bracket phases" detail={error} action={reload} />}
+    {error && <Message title="Could not load bracket phases" detail={error} />}
     {!event && !error && <Message title="Loading bracket phases" loading />}
     {selected && <BracketPhase key={`${selected.id}-${selected.id === focusedPhase ? initialPool ?? '' : ''}`} phase={selected}
       request={request} openPlayer={openPlayer} openSet={openSet} phaseControl={phaseControl}
@@ -732,11 +734,11 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
     }).then(reload);
   });
   if (!event) return <View style={styles.profileScroll}>{error
-    ? <Message title="Could not open this event" detail={error} action={reload} />
+    ? <Message title="Could not open this event" detail={error} />
     : <Message title="Loading event" loading />}</View>;
 
   const place = event.venue || event.location;
-  const address = event.coordinates?.join(',') || event.address || [event.venue, event.location].filter(Boolean).join(', ');
+  const address = [event.address || event.venue, event.location].filter(Boolean).join(', ');
   const opensMaps = !event.online && address;
   const openMaps = () => { void Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`).catch(console.warn); };
   const selected = event.phases.find(item => item.id === phase);
@@ -752,6 +754,7 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
               <Text style={styles.accent}>{event.tournament} ›</Text>
             </Pressable> : <Text style={styles.muted}>{event.tournament}</Text>)}
           </View>
+          <SaveButton item={{ id, title: event.tournament || event.name, detail: event.name, image: event.thumbnail, kind: 'event', game: event.game }} />
         </View>
         <Text style={styles.small}>{[eventStatus[event.state], showDate(event.at), count(event.entrants, 'entrant')].filter(Boolean).join(' · ')}</Text>
         {opensMaps ? <Pressable accessibilityRole="link" accessibilityLabel={`Open ${event.address || place || 'event location'} in Google Maps`} onPress={openMaps}>
@@ -759,7 +762,6 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
           <Text style={styles.accent}>{event.address || place || 'Google Maps'} ↗</Text>
         </Pressable> : event.online && <Text style={styles.small}>Online event</Text>}
         <View style={styles.wrap}>
-          <SaveButton item={{ id, title: event.tournament || event.name, detail: event.name, image: event.thumbnail, kind: 'event', game: event.game }} />
           {!!event.phases.length && <Button label="Open bracket" onPress={() => openBracket(id)} />}
           {!!event.slug && <Button label="start.gg ↗" onPress={() => startgg(event.slug)} />}
           {/^tournament\/[\w/-]+$/i.test(event.slug) && <Button label="Share" onPress={() => {
@@ -807,7 +809,6 @@ const local = StyleSheet.create({
     backgroundColor: theme.selection, alignItems: 'center', justifyContent: 'center' },
   band: { position: 'absolute', left: 24, color: theme.accent, fontSize: 14, fontWeight: '700' },
   roundTitle: { position: 'absolute', width: bracketMetrics.card, color: theme.muted, fontSize: 13, fontWeight: '700' },
-  bracketOptions: { position: 'absolute', right: 10, bottom: 10 },
   match: { flex: 1, marginLeft: 22, borderWidth: 1, borderRadius: 4, borderColor: theme.border, backgroundColor: theme.window },
   setBadge: { position: 'absolute', left: 0, top: bracketMetrics.slot - 9, width: 24, height: 18,
     backgroundColor: '#46536b', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },

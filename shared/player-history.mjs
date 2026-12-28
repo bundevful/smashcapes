@@ -145,7 +145,8 @@ export async function readPlayerHistory(request, lookup, from = 1, game = defaul
     player: { id, tag: player.gamerTag, prefix: player.prefix ?? '', slug: player.user?.slug ?? resolved?.user?.slug ?? '',
       name: user?.name ?? '', bio: user?.bio?.trim() || undefined, accountId: user?.id == null ? '' : String(user.id),
       location: location ? { city: location.city ?? '', region: location.state ?? '', country: location.country ?? '' } : undefined,
-      avatar: pickImage(player.user?.images ?? resolved?.user?.images, ['profile', 'avatar']) },
+      avatar: pickImage(user?.images?.filter(image => image?.type !== 'banner'), ['profile', 'avatar']),
+      banner: pickImage(user?.images?.filter(image => image?.type === 'banner'), ['banner']) },
     nextPage,
     events: [...results.values()].map(event => ({ ...event, entrants: [...event.entrants.values()], sets: [...event.sets.values()] })),
   };

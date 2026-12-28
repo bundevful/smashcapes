@@ -5,6 +5,7 @@ export type Player = {
   tag: string;
   prefix: string;
   avatar?: string;
+  banner?: string;
   bio?: string;
   accountId?: string;
   location?: { city: string; region: string; country: string };

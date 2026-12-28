@@ -6,7 +6,7 @@ import { readCacheFile, writeCacheFile } from './cache-storage';
 
 const web = Platform.OS === 'web';
 const keyUrl = 'https://youtube.googleapis.com/youtube/v3/search';
-const lookupCache = 'vod-search-v3';
+const lookupCache = 'vod-search-v5';
 export type VodQuery = string | { text: string; channel: string };
 const entries = new Map<string, { at: number; videos: Vod[] }>();
 const pending = new Map<string, Promise<Vod[]>>();
@@ -54,7 +54,7 @@ async function search(query: VodQuery, key: string, refreshSince: number, policy
   await loaded;
   const text = typeof query === 'string' ? query : query.text;
   const channel = typeof query === 'string' ? '' : query.channel;
-  const cacheKey = JSON.stringify([text.toLowerCase(), channel, policy.game, Object.keys(policy.channels), policy.requireGameTag]);
+  const cacheKey = JSON.stringify([text.toLowerCase(), channel, policy.game, Object.keys(policy.channels), policy.requireGameTag, policy.sharedGames]);
   const filterChannel = (rows: Vod[]) => channel ? rows.filter(video => video[1] === channel) : rows;
   const existing = entries.get(cacheKey);
   if (existing && existing.at >= refreshSince && Date.now() - existing.at < (existing.videos.length ? 60 * 60_000 : 15 * 60_000)) {

@@ -25,7 +25,7 @@ const series: [ImageSourcePropType, string[]][] = [
   [require('./assets/series/mega-man.png'), ['mega_man']],
   [require('./assets/series/wii-fit.png'), ['wii_fit_trainer']],
   [require('./assets/series/punch-out.png'), ['little_mac']],
-  [require('./assets/series/mii.png'), ['mii_brawler', 'mii_swordfighter', 'mii_gunner']],
+  [require('./assets/series/smash-bros.png'), ['mii_brawler', 'mii_swordfighter', 'mii_gunner']],
   [require('./assets/series/pac-man.png'), ['pac_man']],
   [require('./assets/series/xenoblade.png'), ['shulk', 'aegis', 'pyra', 'mythra']],
   [require('./assets/series/duck-hunt.png'), ['duck_hunt']],

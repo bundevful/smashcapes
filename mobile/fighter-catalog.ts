@@ -165,11 +165,11 @@ const publicationFolders = {
 
 export type PublicationType = keyof typeof publicationFolders;
 export type LibraryEntry = Publication & {
-  game?: GameKey; type: PublicationType; path: string; categoryIds: string[]; fighterIds: string[]; tags: string[];
-  summary?: string; tiers?: TierList['tiers'];
+  game?: GameKey; type: PublicationType; path: string; categoryIds: string[]; fighterIds: string[];
+  summary?: string; tiers?: TierList['tiers']; community?: true; likes?: number; postedAt?: number;
 };
 type Category = { id: string; label: string };
-const defaultCategories: Category[] = [
+export const defaultCategories: Category[] = [
   { id: 'rankings', label: 'Rankings' }, { id: 'matchups', label: 'Matchups' }, { id: 'match-play', label: 'Match Play' },
 ];
 export type LibraryIndex = { categories: Category[]; entries: LibraryEntry[]; fighterProfiles: FighterProfile[] };
@@ -205,7 +205,6 @@ function libraryEntry(raw: unknown, game: GameKey): LibraryEntry {
     ...publication(value), ...(game === defaultGame ? {} : { game }), type, path: publicationPath(value.path, type),
     categoryIds: distinct(list(value.categoryIds, 12).map(slug), id => id),
     fighterIds: distinct(list(value.fighterIds ?? [], 100).map(slug), id => id),
-    tags: distinct(list(value.tags ?? [], 24).map(tag => string(tag, 48)), tag => tag.toLowerCase()),
     summary: value.summary === undefined ? undefined : string(value.summary, 400),
     tiers: type === 'tier-list' && value.tiers !== undefined ? readTierList({ ...value, schemaVersion: 1, game }, game).tiers : undefined,
   };

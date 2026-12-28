@@ -1,7 +1,7 @@
 import type { GameKey } from './games.mjs';
 export type Vod = [id: string, channel: string, title: string];
 export type VodSet = { id: string; players: string[][]; event: string; round: string; at: number };
-export type VodPolicy = { game: GameKey; channels: Record<string, string>; requireGameTag: string[] };
+export type VodPolicy = { game: GameKey; channels: Record<string, string>; requireGameTag: string[]; sharedGames?: Record<string, GameKey[]> };
 export function readVodPolicies(value: unknown): Partial<Record<GameKey, VodPolicy>>;
 export function fallbackVodPolicy(game?: GameKey): VodPolicy;
 export function mergeChannelVods(policy: VodPolicy, ...lists: Vod[][]): Vod[];

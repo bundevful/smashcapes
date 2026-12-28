@@ -1,6 +1,6 @@
 # Smashcapes
 
-A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate, Super Smash Bros. Melee, and Rivals of Aether II. Choose a game in the top-left menu to change your start.gg profile stats, fighter roster, and Tier Lists. **My events** can show one game or the combined schedule. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
+A Dreamscapes-style mobile companion for Super Smash Bros. Ultimate, Super Smash Bros. Melee, and Rivals of Aether II. Choose a game in the top-left menu to change your start.gg profile stats, fighter roster, and Tier Lists. **My tournaments** can show one game or the combined schedule. Event pages show the venue, attendance, seeds and placements where published, and the pools and rounds of the bracket. Player links in attendees and bracket slots open the corresponding profile.
 
 ## Start.gg account setup
 
@@ -28,7 +28,18 @@ Use `npm run web` for the browser preview. A developer token can be entered in t
 
 ## Fighter catalog
 
-Tier Lists reads the Smashcapes data project's `index.json` and opens individual publications on demand. The category dropdown includes Rankings, Matchups, and Match Play. Use the fighter and topic filters to find specific publications, or browse them from the relevant fighter's page. Open any publication to save it. Use Refresh in the top-right options menu to update the current view.
+Tier Lists combines the curated catalog with player posts. Use **Create** to drag fighters into tiers, hold a tier label to reorder it, or choose a fighter for a Matchups or Match Play list. Closing an edited list offers to save a private draft. **My tier lists** lets you reopen or delete drafts and manage published lists. Published lists support editing, deletion, saving, and one reversible like per account.
+
+Community posts use the `smashcapes-tier-posts` D1 database through the Worker in `worker/`. The curated static catalog stays in the separate data repository. On Cloudflare, create a D1 database with that name and set its ID in `worker/wrangler.jsonc`. Authenticate Wrangler and run:
+
+```sh
+npx wrangler d1 migrations apply smashcapes-tier-posts --remote --config worker/wrangler.jsonc
+npx wrangler deploy --config worker/wrangler.jsonc
+```
+
+The app defaults to the production Worker. Set `EXPO_PUBLIC_TIER_POSTS_URL` to an HTTPS Worker origin or a loopback HTTP origin to use another deployment in a build. The Worker uses start.gg to verify the connected account before publishing or liking. It does not store start.gg access tokens.
+
+Tier Lists reads the Smashcapes data project's `index.json` and opens individual publications on demand. The category dropdown includes Rankings, Matchups, and Match Play. Use the fighter filter to find specific publications, or browse them from the relevant fighter's page. Open any publication to save it. Use Refresh in the top-right options menu to update the current view.
 
 To publish an Ultimate entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs`. For Melee and Rivals II, use `melee/publications/` or `roa2/publications/` and pass `melee` or `roa2` to the script. All catalogs use the categories in `library-categories.json`. Game-specific catalog folders also support `tier_lists/`, `matchup_charts/`, and `fighters/`. Keep document IDs stable so existing bookmarks can reopen them.
 
@@ -44,16 +55,16 @@ Add an optional `description` (up to 6,000 characters) to explain a publication 
 
 An optional `fighterProfiles` array can list files under a catalog's `fighters/` folder. Each document uses `schemaVersion: 1`, `type: "fighter-profile"`, the matching `game`, and a `fighterId`. Optional arrays accept `players` with `tag`, `playerId`, `detail`, and `sourceUrl`, `results` with `label`, `eventId`, and `url`, and `links` with `label` and `url`. Player and event IDs are start.gg IDs.
 
-Edit `vod_channels.json` in the data repository to approve YouTube channels per game. Under `games.ssbu`, `games.melee`, or `games.roa2`, use the channel's stable `UC…` ID as the key and give it a `name`. Set `requireGameTag: true` for a mixed-game channel when only videos that identify the game in the title should appear. The app checks the video's actual channel ID and caches the last valid list for offline use.
+Edit `vod_channels.json` in the data repository to approve YouTube channels per game. Under `games.ssbu`, `games.melee`, or `games.roa2`, use the channel's stable `UC…` ID as the key and give it a `name`. All channels exclude conflicting game and fighter names. Channels listed for multiple games require a game name or distinctive fighters. Set `requireGameTag: true` to apply the same check to a channel listed for one game. Ambiguous titles are skipped. The app checks the video's actual channel ID and caches the last valid list for offline use.
 
 ## Assets and stats
 
 The app uses the supplied **Super Smash Bros Ultimate Fighters** pack for fighter stock icons and portraits, including Sora. The Dreamscapes launcher artwork lives in `mobile/assets/brand` and provides the launcher, Android adaptive icon, and web favicon.
 
-Profile results cover completed Ultimate singles sets loaded so far. Set counts exclude byes and disqualifications. Main and secondary follow recorded game picks, matchup stats show their sample sizes, and missing picks stay unknown.
+Profile results cover completed Ultimate singles sets loaded so far. Set counts exclude byes and disqualifications. Main, secondary and a single pocket pick follow recorded game picks, matchup stats show their sample sizes, and missing picks stay unknown.
 
 ## Data freshness and brackets
 
-Smashcapes keeps account, event, and profile responses on the device and opens saved pages without another API request. Use the Refresh control on a page when you want updated data. My events shows upcoming and active start.gg registrations alongside past events. A selected bracket pool loads every published match automatically, with progression lines from start.gg set prerequisites. The Seeding view shows the organizer’s published phase seed order.
+Smashcapes keeps account, event, and profile responses on the device and opens saved pages without another API request. Use Refresh in the top-right menu to update the current page. Refreshing a saved player also updates their name, team and avatar in Saved. The star toggles saved items. Settings lets you set separate minimum pick shares for secondary and pocket fighters. Saved players open in the selected game. My tournaments shows upcoming and active start.gg registrations alongside past events. A selected bracket pool loads every published match automatically, with progression lines from start.gg set prerequisites. The Seeding view shows the organizer’s published phase seed order.
 
 The launcher uses the Smash Ball symbol from the supplied Smash Ultimate Assets pack, credited there to Toomai Glittershine for SmashWiki. The bracket view continues to use fighter stock icons in match rows, where character selections are available.

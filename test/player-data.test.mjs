@@ -167,7 +167,10 @@ test('counts reported picks from completed sets while an Ultimate event is still
   const { describeLocation } = await import('../shared/profile-location.mjs');
   const slots = sets[0].slots.map((row, index) => ({ ...row, entrant: entrants[index] }));
   const request = async () => ({ player: {
-    id: 101, gamerTag: 'Ámbar', user: { id: 90, slug: 'user/abc123ef', location: { city: 'Santiago', state: '', country: 'Chile' } },
+    id: 101, gamerTag: 'Ámbar', user: { id: 90, slug: 'user/abc123ef', images: [
+      { type: 'banner', url: 'https://example.test/banner.png' },
+      { type: 'profile', url: 'https://example.test/avatar.png' },
+    ], location: { city: 'Santiago', state: '', country: 'Chile' } },
     sets: { pageInfo: { totalPages: 1 }, nodes: [
       { ...sets[0], slots, event: { ...event, state: 'ACTIVE' } },
       { ...sets[0], id: 19, state: 2, slots, event: { ...event, state: 'ACTIVE' } },
@@ -177,6 +180,8 @@ test('counts reported picks from completed sets while an Ultimate event is still
   const profile = deviceProfile(events, buildDirectory(events), player.id, 'all', 'all');
   assert.equal(profile.wins, 1);
   assert.equal(profile.pickGames, 3);
+  assert.equal(player.banner, 'https://example.test/banner.png');
+  assert.equal(player.avatar, 'https://example.test/avatar.png');
   assert.equal(profile.events[0].placement, null);
   assert.equal(player.accountId, '90');
   assert.deepEqual(describeLocation(player.location), { label: 'Santiago, Chile', flag: '🇨🇱' });

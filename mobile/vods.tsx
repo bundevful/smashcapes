@@ -1,6 +1,6 @@
 import { games } from '../shared/games.mjs';
 import React, { useMemo, useState } from 'react';
-import { Linking, Platform, Text, TextInput, View } from 'react-native';
+import { Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import type { Period, Venue } from './api';
 import type { ImportedEvent } from '../shared/startgg.mjs';
 import { findPlayerVods } from '../shared/vods.mjs';
@@ -11,6 +11,22 @@ import { useVodChannels } from './vod-channels';
 import { saveYouTubeKey, useVodSearch, useYouTubeKey } from './youtube-search';
 
 export const vodUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+
+export function ReplayPreview({ url, videoId, title, detail, label }: {
+  url: string; videoId?: string; title: string; detail?: string; label?: string;
+}) {
+  return <Pressable accessibilityRole="link" accessibilityLabel={label ?? title}
+    onPress={() => { void Linking.openURL(url).catch(console.warn); }}
+    style={({ pressed }) => pressed && styles.pressed}>
+    {!!videoId && <View style={{ aspectRatio: 16 / 9, width: '100%' }}>
+      <RemoteArt uri={`https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`} width="100%" height="100%" />
+    </View>}
+    <View style={{ padding: 10, gap: 4 }}>
+      <Text style={styles.rowTitle}>{title}</Text>
+      {!!detail && <Text style={styles.small}>{detail}</Text>}
+    </View>
+  </Pressable>;
+}
 
 export function ProfileVods({ playerId, playerTag, events, period, venue, active, refreshSince, openSet }: {
   playerId: string; playerTag: string; events: ImportedEvent[]; period: Period; venue: Venue;
@@ -95,18 +111,14 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
         <Text style={styles.muted}>{!Object.keys(vodChannels).length ? 'No approved channels available for this game.' :
           tournaments.length ? 'No matching replays found for these tournaments.' : 'No matching replays found on the approved channels.'}</Text>}
     </>}
-    {rows.map(({ video, event, at, match }) => <View key={video[0]} style={[styles.panel, { padding: 9, gap: 8 }]}>
-      <View style={styles.profileIdentity}>
-        <RemoteArt uri={`https://i.ytimg.com/vi/${video[0]}/mqdefault.jpg`} width={104} height={59} />
-        <View style={styles.flex}>
-          <Text style={styles.rowTitle}>{match ? match.players.map(names => names[0]).join(' vs. ') : video[2]}</Text>
-          <Text style={styles.small}>{[event, match?.round, showDate(at), vodChannels[video[1]]].filter(Boolean).join(' · ')}</Text>
-        </View>
-      </View>
-      <View style={styles.wrap}>
-        <Button label="Watch VOD ↗" onPress={() => { void Linking.openURL(vodUrl(video[0])).catch(console.warn); }} />
-        {!!match && <Button label="View set" onPress={() => openSet(match.id)} />}
-      </View>
+    {rows.map(({ video, event, at, match }) => <View key={video[0]} style={styles.panel}>
+      <ReplayPreview url={vodUrl(video[0])} videoId={video[0]} label={video[2]}
+        title={match ? match.players.map(names => names[0]).join(' vs. ') : video[2]}
+        detail={[event, match?.round, showDate(at), vodChannels[video[1]]].filter(Boolean).join(' · ')} />
+      {!!match && <Pressable accessibilityRole="link" onPress={() => openSet(match.id)}
+        style={{ paddingHorizontal: 10, paddingBottom: 10, alignSelf: 'flex-start' }}>
+        <Text style={styles.accent}>View set ›</Text>
+      </Pressable>}
     </View>)}
   </Panel>;
 }

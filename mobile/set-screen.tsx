@@ -2,13 +2,13 @@ import { games } from '../shared/games.mjs';
 import type { GameKey } from '../shared/games.mjs';
 import { GameLogo, useGame } from './game';
 import React, { useEffect, useState } from 'react';
-import { Linking, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { readSetDetails } from '../shared/account-data.mjs';
 import type { DetailedSet } from '../shared/account-data.mjs';
 import { usePageRefresh } from './page-refresh';
 import type { CachedRequest } from './query-cache';
 import { findSetVod } from '../shared/vods.mjs';
-import { vodUrl } from './vods';
+import { ReplayPreview, vodUrl } from './vods';
 import { useVodChannels } from './vod-channels';
 import { useVodSearch } from './youtube-search';
 import { Button, FighterArt, Message, Panel, PlayerName, showDate, styles } from './ui';
@@ -27,6 +27,7 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
   const [details, setDetails] = useState<DetailedSet | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [vodRefresh, setVodRefresh] = useState(0);
   useEffect(() => {
     let current = true;
     setError('');
@@ -35,6 +36,7 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
     return () => { current = false; };
   }, [id, request, revision]);
   usePageRefresh(active, () => {
+    setVodRefresh(Date.now());
     void request.invalidate({ SmashcapesSetDetails: { id } }).then(() => setRevision(value => value + 1));
   });
   const reportedVod = safeVod(details?.vod ?? '');
@@ -47,13 +49,14 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
   } : null;
   const query = candidate?.players.length === 2 && candidate.players.every(names => names.length) ?
     [candidate.event, ...candidate.players.map(names => names[0]), games[details?.game ?? game].vodSearchName].filter(Boolean).join(' ') : '';
-  const { policy, loading } = useVodChannels(details?.game ?? game, active && !!query);
-  const { videos } = useVodSearch(query ? [query] : [], active && !loading, policy);
+  const { policy, loading } = useVodChannels(details?.game ?? game, active && !!query, vodRefresh);
+  const { videos } = useVodSearch(query ? [query] : [], active && !loading, policy, vodRefresh);
   const replay = candidate ? findSetVod(videos, candidate) : undefined;
   const vod = reportedVod || (replay ? vodUrl(replay[0]) : '');
+  const video = /^(?:https:\/\/(?:www\.|m\.)?youtube\.com\/watch\?(?:[^#]*&)?v=|https:\/\/youtu\.be\/)([\w-]{11})(?:[?&#]|$)/i.exec(vod)?.[1];
 
   return <ScrollView style={styles.flex} contentContainerStyle={styles.profileScroll}>
-    {!!error && <Message title="Could not load this set" detail={error} action={() => setRevision(value => value + 1)} />}
+    {!!error && <Message title="Could not load this set" detail={error} />}
     {!details && !error && <Message title="Loading set" loading />}
     {!!details && <>
       <View style={styles.hero}>
@@ -68,9 +71,11 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
         ].filter(Boolean).join(' · ')}</Text>
         <View style={styles.wrap}>
           <Button label="Open event" onPress={() => openEvent(details.eventId, details.game)} />
-          {!!vod && <Button label="Watch VOD ↗" onPress={() => { void Linking.openURL(vod).catch(console.warn); }} />}
         </View>
       </View>
+      {!!vod && <View style={styles.panel}>
+        <ReplayPreview url={vod} videoId={video} title={replay?.[2] || details.label || 'Set replay'} label="Open set replay" />
+      </View>}
       <Panel title="Set score" detail={details.score}>
         {details.slots.map((slot, index) => {
           const entrant = slot.entrant;

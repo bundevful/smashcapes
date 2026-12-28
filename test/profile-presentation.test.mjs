@@ -8,10 +8,15 @@ test('only labels the runner-up as a secondary when its exact share meets the th
   const main = { name: 'Lucina', picks: 82 };
   const secondary = { name: 'Corrin', picks: 9 };
   const characters = [main, secondary, { name: 'Ryu', picks: 9 }];
-  assert.deepEqual(characterRoles(characters, 100), { main, secondary: undefined });
-  assert.deepEqual(characterRoles(characters, 90), { main, secondary });
-  assert.deepEqual(characterRoles(characters, 100, 5), { main, secondary });
-  assert.deepEqual(characterRoles([], 0), { main: undefined, secondary: undefined });
+  assert.deepEqual(characterRoles(characters, 100), { main, secondary: undefined, pocket: secondary });
+  assert.deepEqual(characterRoles(characters, 90), { main, secondary, pocket: characters[2] });
+  assert.deepEqual(characterRoles(characters, 100, 5), { main, secondary, pocket: characters[2] });
+  assert.deepEqual(characterRoles([], 0), { main: undefined, secondary: undefined, pocket: undefined });
+  assert.deepEqual(characterRoles(characters, 100, 10, 1, 10).pocket, undefined);
+  assert.deepEqual(characterRoles(characters, 100, 10, 1, 9).pocket, secondary);
+  assert.deepEqual(characterRoles(characters, 100, 5, 101).pocket, undefined);
+  const ranked = [{ picks: 70 }, { picks: 15 }, { picks: 10 }, { picks: 5 }];
+  assert.equal(characterRoles(ranked, 100).pocket, ranked[2]);
 });
 
 test('only builds safe destinations for linked accounts and retains public handles without links', () => {

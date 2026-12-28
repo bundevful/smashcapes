@@ -4,6 +4,7 @@ import type { StyleProp, TextStyle } from 'react-native';
 import type { RecordLine } from './api';
 import { fighterArtwork } from './fighters';
 import { useGame } from './game';
+import { HorizontalScroll } from './use-navigation-drawer';
 
 export const theme = {
   base: '#141722', window: '#1c2030', text: '#eef0fb', button: '#262c40', border: '#38415a',
@@ -48,6 +49,7 @@ export function Button({ label, onPress, disabled = false, role = 'button' }: {
 export function CategoryTabs<T extends string>({ options, selected, onChange, label }: {
   options: readonly { value: T; label: string }[]; selected: T; onChange: (value: T) => void; label: string;
 }) {
+  const scrolling = React.useContext(HorizontalScroll);
   const strip = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tabs = useRef(new Map<T, { x: number; width: number }>());
   const viewport = useRef({ x: 0, width: 0 });
@@ -65,6 +67,7 @@ export function CategoryTabs<T extends string>({ options, selected, onChange, la
 
   return <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={styles.tabs}
     contentContainerStyle={styles.tabRow} accessibilityRole="tablist" accessibilityLabel={label}
+    onTouchStart={() => { if (scrolling && viewport.current.x > 0) scrolling.current = true; }}
     onLayout={event => { viewport.current.width = event.nativeEvent.layout.width; reveal(active.current, false); }}
     onScroll={event => { viewport.current.x = event.nativeEvent.contentOffset.x; }} scrollEventThrottle={16}>
     {options.map(option => <Pressable key={option.value} accessibilityRole="tab"
@@ -140,23 +143,24 @@ export function Message({ title, detail, action, loading = false }: {
 }
 
 export function RemoteArt({ uri, width, height, round = false, placeholder }: {
-  uri?: string; width: number | '100%'; height: number; round?: boolean; placeholder?: React.ReactNode;
+  uri?: string; width: number | '100%'; height: number | '100%'; round?: boolean; placeholder?: React.ReactNode;
 }) {
   const [broken, setBroken] = React.useState('');
   if (!uri || broken === uri) return placeholder ?? null;
   return <Image accessible={false} source={{ uri, cache: 'force-cache' }} resizeMode="cover"
-    style={{ width, height, borderRadius: round ? height / 2 : 8, backgroundColor: theme.inset }}
+    style={{ width, height, borderRadius: round && typeof height === 'number' ? height / 2 : 8, backgroundColor: theme.inset }}
     onError={() => setBroken(uri)} />;
 }
 
-export function Avatar({ tag, large = false, uri, fighter }: { tag: string; large?: boolean; uri?: string; fighter?: string }) {
+export function Avatar({ tag, large = false, uri, fighter, size = large ? 72 : 36 }: {
+  tag: string; large?: boolean; uri?: string; fighter?: string; size?: number;
+}) {
   const game = useGame();
-  const size = large ? 72 : 36;
   return <RemoteArt uri={uri} width={size} height={size} round placeholder={fighter && fighterArtwork(fighter, 'stock', game) ? (
     <FighterArt name={fighter} size={size} variant="stock" framed={false} />
   ) : (
-    <View style={[styles.avatar, large && styles.avatarLarge]} accessibilityElementsHidden>
-      <Text style={[styles.avatarLetter, large && styles.avatarLetterLarge]}>{Array.from(tag.trim())[0]?.toUpperCase() ?? '?'}</Text>
+    <View style={[styles.avatar, large && styles.avatarLarge, { width: size, height: size }]} accessibilityElementsHidden>
+      <Text style={[styles.avatarLetter, large && styles.avatarLetterLarge, size < 36 && { fontSize: 11 }]}>{Array.from(tag.trim())[0]?.toUpperCase() ?? '?'}</Text>
     </View>
   )} />;
 }
