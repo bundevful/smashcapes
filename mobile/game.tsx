@@ -9,6 +9,7 @@ export const useGame = () => useContext(GameContext);
 const logos = {
   ssbu: require('./assets/games/ssbu.png'),
   melee: require('./assets/games/melee.png'),
+  pplus: require('./assets/games/pplus.png'),
   roa2: require('./assets/games/roa2.png'),
 };
 

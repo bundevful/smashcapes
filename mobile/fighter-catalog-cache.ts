@@ -24,6 +24,7 @@ async function readJson(url: string): Promise<unknown> {
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const response = await fetch(url, { signal: controller.signal });
+    if (response.status === 404 && url.endsWith('/pplus/index.json')) return { schemaVersion: 1 };
     if (!response.ok) throw new Error(`The catalog host returned HTTP ${response.status}.`);
     return await response.json() as unknown;
   } finally {
@@ -56,6 +57,7 @@ function useCatalogResource<T>(key: string | undefined, read: (() => Promise<T>)
       update({ data: await download(key, read) });
     } catch (error) {
       update({ error: error instanceof Error ? error.message : 'Catalog request failed.' });
+      if (!useCache) throw error;
     } finally {
       if (pending.current === key) pending.current = '';
       update({ loading: false });
@@ -76,7 +78,7 @@ function useCatalogResource<T>(key: string | undefined, read: (() => Promise<T>)
     ...(result?.key === key ? result : undefined),
     refresh: () => {
       const request = generation.current;
-      void load(false, () => generation.current === request);
+      return load(false, () => generation.current === request);
     },
   };
 }

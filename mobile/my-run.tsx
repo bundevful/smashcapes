@@ -1,3 +1,4 @@
+import type { TrackRequest } from './page-refresh';
 import React, { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { readMyRun } from '../shared/account-data.mjs';
@@ -11,8 +12,8 @@ function opponentOf(set: RunSet, myId: string) {
   return { name: player?.tag || rival?.name || 'Awaiting entrant', prefix: player?.prefix, playerId: player?.id ?? '' };
 }
 
-export function MyRun({ entry, id, revision, request, openScout, openSet, openPool }: {
-  entry: MyEntry; id: string; revision: number; request: CachedRequest;
+export function MyRun({ entry, id, revision, request, openScout, openSet, openPool, track }: {
+  entry: MyEntry; track: TrackRequest; id: string; revision: number; request: CachedRequest;
   openScout: (id: string) => void; openSet: (id: string) => void; openPool: (pool: string) => void;
 }) {
   const [run, setRun] = useState<Awaited<ReturnType<typeof readMyRun>> | null>(null);
@@ -20,7 +21,7 @@ export function MyRun({ entry, id, revision, request, openScout, openSet, openPo
   useEffect(() => {
     let current = true;
     setError('');
-    void readMyRun(request, id, entry.id, () => !current).then(data => { if (current) setRun(data); })
+    void track(readMyRun(request, id, entry.id, () => !current)).then(data => { if (current) setRun(data); })
       .catch(err => { if (current) setError(err.message); });
     return () => { current = false; };
   }, [request, id, entry.id, revision]);

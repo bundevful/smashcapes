@@ -6,7 +6,7 @@ import { buildDirectory, deviceProfile, mergeEvents } from '../shared/device-ind
 import { playerLookup, readPlayerHistory } from '../shared/player-history.mjs';
 import type { ImportedEvent } from '../shared/startgg.mjs';
 import { usePageActions } from './context-actions';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 import { emptyHistoryLabel, hasPlayedSets, periods, venues } from './profile-filters';
 import type { CachedRequest } from './query-cache';
 import { useSavedPlayers } from './saved';
@@ -124,7 +124,7 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
   const [candidate, setCandidate] = useState<ReturnType<typeof playerLookup>>(viewer && id !== viewer.id ? { id: viewer.id } : null);
   const [period, setPeriod] = useState<Period>('all');
   const [venue, setVenue] = useState<Venue>('all');
-  const [issue, setIssue] = useState(0);
+  const { revision: issue, reload, track } = useReload();
   const [leftError, setLeftError] = useState('');
   const [rightError, setRightError] = useState('');
   const [searchError, setSearchError] = useState('');
@@ -134,16 +134,16 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
   useEffect(() => {
     let current = true;
     setLeftError('');
-    void readPlayerHistory(request, { id }, 1, game).then(data => { if (current) setLeft(data); })
+    void track(readPlayerHistory(request, { id }, 1, game)).then(data => { if (current) setLeft(data); })
       .catch(err => { if (current) setLeftError(err.message); });
     return () => { current = false; };
   }, [id, request, issue, game]);
   useEffect(() => {
     if (!candidate) return;
     let current = true;
-    setRight(null);
+    if (right?.player.id !== candidate.id) setRight(null);
     setRightError('');
-    void readPlayerHistory(request, candidate, 1, game).then(data => {
+    void track(readPlayerHistory(request, candidate, 1, game)).then(data => {
       if (!current) return;
       if (data.player.id === id) setRightError('Choose a different player to compare.');
       else setRight(data);
@@ -151,10 +151,10 @@ export function CompareScreen({ id, viewer, active, request, openEvent, openSet 
     return () => { current = false; };
   }, [candidate, id, request, issue, game]);
   usePageRefresh(active, () => {
-    void request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id }, SmashcapesGameHistory: { id } })
+    return request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id }, SmashcapesGameHistory: { id } })
       .then(() => right ? request.invalidate({
         SmashcapesHistory: { id: right.player.id }, SmashcapesUltimateHistory: { id: right.player.id }, SmashcapesGameHistory: { id: right.player.id },
-      }) : undefined).then(() => setIssue(value => value + 1));
+      }) : undefined).then(() => reload());
   });
 
   usePageActions(active, left?.nextPage || right?.nextPage ? [

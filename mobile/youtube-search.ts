@@ -1,3 +1,4 @@
+import type { TrackRequest } from './page-refresh';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { approvedVods, mergeChannelVods, parseYoutubeApiResults, parseYoutubeSearchPage } from '../shared/vods.mjs';
@@ -118,7 +119,7 @@ async function search(query: VodQuery, key: string, refreshSince: number, policy
   return task;
 }
 
-export function useVodSearch(queries: VodQuery[], active: boolean, policy: VodPolicy, refreshSince = 0) {
+export function useVodSearch(queries: VodQuery[], active: boolean, policy: VodPolicy, refreshSince = 0, track: TrackRequest) {
   const key = useYouTubeKey();
   const searchKey = JSON.stringify([queries.filter(Boolean), policy]);
   const [result, setResult] = useState<{ query: string; videos: Vod[]; loading: boolean; error: boolean }>({
@@ -140,14 +141,18 @@ export function useVodSearch(queries: VodQuery[], active: boolean, policy: VodPo
         failures++;
       }
     });
-    void Promise.all(jobs).then(() => {
+    const completion = Promise.all(jobs).then(() => {
+      if (failures === terms.length) throw new Error('Could not load VODs.');
+    });
+    void track(completion).then(update, update);
+    function update() {
       if (!current) return;
       setResult(previous => ({
         query: searchKey,
         videos: failures === terms.length ? previous.videos : mergeChannelVods(scopedPolicy, ...discovered),
         loading: false, error: failures === terms.length,
       }));
-    });
+    }
     return () => { current = false; };
   }, [active, key, searchKey, refreshSince]);
 

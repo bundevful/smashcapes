@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar,
+  ActivityIndicator, Animated, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StatusBar,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,7 +27,7 @@ import { fighterId } from './fighters';
 import { Avatar, Button, Dropdown, Message, Panel, styles, theme } from './ui';
 import { readAccount } from '../shared/account-data.mjs';
 import type { Account } from '../shared/account-data.mjs';
-import { PageRefresh } from './page-refresh';
+import { PageRefresh, useRefreshIndicator } from './page-refresh';
 import { ActionItems, PageActions } from './context-actions';
 import type { ContextAction } from './context-actions';
 import { readCacheFile, writeCacheFile } from './cache-storage';
@@ -161,13 +161,12 @@ function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={local.drawerItems}>
-          <View style={local.gamePicker} accessibilityLabel="Choose game">
-            {(Object.keys(games) as GameKey[]).map(option => <Pressable key={option} focusable={visible} accessibilityRole="radio"
-              accessibilityLabel={games[option].label} accessibilityState={{ checked: option === game }}
-              onPress={() => close(() => changeGame(option))}
-              style={({ pressed }) => [local.gameOption, option === game && local.activeGameOption, pressed && styles.pressed]}>
-              <GameLogo game={option} width={Math.min(87, (width - 26) / Object.keys(games).length - 8)} height={30} decorative />
-            </Pressable>)}
+          <View style={local.gamePicker}>
+            <Dropdown label="Choose game" selected={game} showCheck
+              options={(Object.keys(games) as GameKey[]).map(value => ({
+                value, label: games[value].label, icon: <GameLogo game={value} width={72} height={28} decorative />,
+              }))}
+              onChange={value => close(() => changeGame(value))} />
           </View>
           {items.map(item => {
             const active = item.id === selected;
@@ -213,7 +212,6 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   const [settings, setSettings] = useState(false);
   const [pocketThreshold, setPocketThreshold] = useState(defaultPocketThreshold);
   const [threshold, setThreshold] = useState(defaultSecondaryThreshold);
-  const refresh = useRef<(() => void) | null>(null);
   const pageActions = useRef<(() => ContextAction[]) | null>(null);
   const preferenceWrites = useRef(Promise.resolve());
   const gameWrites = useRef(Promise.resolve());
@@ -255,6 +253,7 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
   }
 
   const current = stack.at(-1);
+  const { refresh, status, run } = useRefreshIndicator(current ?? section + game);
   const activeGame = current?.game ?? game;
   const catalog = useFighterCatalog(section === 'tier-lists' || current?.type === 'fighter' ||
     current?.type === 'tier-list' || current?.type === 'fighter-publications' || current?.type === 'matchup-chart' || current?.type === 'publication', activeGame);
@@ -336,6 +335,7 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
                 {[0, 1, 2].map(line => <View key={line} style={local.menuLine} />)}
               </Pressable>
             </View>
+            {status === 'loading' && <ActivityIndicator accessibilityLabel="Refreshing" color={theme.accent} size="small" style={local.spinner} />}
             <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit
               style={[styles.brandName, local.headerTitle]}>Smash<Text style={styles.accent}>capes</Text></Text>
             <View style={[local.headerActions, local.rightActions]}>
@@ -350,6 +350,11 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
             </View>
           </View>
           <View style={styles.flex}>
+            {status && status !== 'loading' && <View pointerEvents="none" style={local.refreshNotice}>
+              <Text accessibilityLiveRegion="polite" style={[styles.small, { color: status === 'updated' ? theme.positive : theme.loss }]}>
+                {status === 'updated' ? '✓ Updated' : 'Couldn’t refresh'}
+              </Text>
+            </View>}
             <View key={game} style={current ? local.hidden : styles.flex}>
               <GameContext.Provider value={game}>
               {selectedGame && (section === 'events' ? <TournamentsScreen active={!current} account={link.account} request={link.request}
@@ -376,9 +381,9 @@ function Workspace({ link, disconnect }: { link: Link; disconnect: () => void })
           <View style={[local.overlay, { paddingTop: insets.top + (viewingBracket ? bracketHeaderHeight : headerHeight), paddingRight: insets.right + 6 }]}>
             <Pressable accessibilityLabel="Close menu" onPress={() => setMenu(false)} style={StyleSheet.absoluteFill} />
             <View style={local.menu}>
-              {!!refresh.current && <Pressable accessibilityRole="button" style={local.menuItem}
-                onPress={() => { setMenu(false); refresh.current?.(); }}>
-                <Text style={styles.rowTitle}>Refresh</Text>
+              {!!refresh.current && <Pressable accessibilityRole="button" disabled={status === 'loading'} style={local.menuItem}
+                onPress={() => { setMenu(false); void run(); }}>
+                <Text style={styles.rowTitle}>{status === 'loading' ? 'Refreshing…' : 'Refresh'}</Text>
               </Pressable>}
               <ActionItems actions={pageActions.current?.() ?? []} close={() => setMenu(false)} />
               <Pressable accessibilityRole="button" style={local.menuItem} onPress={() => { setMenu(false); setSettings(true); }}>
@@ -500,10 +505,7 @@ const local = StyleSheet.create({
   drawerHeader: { flexDirection: 'row', minHeight: headerHeight, paddingLeft: 20, paddingRight: 8, alignItems: 'center',
     justifyContent: 'space-between', borderBottomWidth: 1, borderColor: theme.border },
   drawerItems: { padding: 8, gap: 1 },
-  gamePicker: { flexDirection: 'row', gap: 5, marginBottom: 7 },
-  gameOption: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderRadius: 5, borderColor: theme.border, backgroundColor: theme.inset },
-  activeGameOption: { borderColor: theme.accent, backgroundColor: theme.button },
+  gamePicker: { marginBottom: 7 },
   drawerVersion: { paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: 1, borderColor: theme.border },
   drawerItem: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 9,
     borderLeftWidth: 3, borderLeftColor: 'transparent', borderRadius: 5 },
@@ -525,6 +527,9 @@ const local = StyleSheet.create({
   headerActions: { width: headerButtonSize * 2, flexDirection: 'row', alignItems: 'center' },
   rightActions: { justifyContent: 'flex-end' },
   headerTitle: { flex: 1, textAlign: 'center' },
+  spinner: { position: 'absolute', left: 50 },
+  refreshNotice: { position: 'absolute', top: 4, alignSelf: 'center', zIndex: 3,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: theme.button },
   headerButton: { width: headerButtonSize, height: headerButtonSize, justifyContent: 'center', alignItems: 'center', gap: 4, borderRadius: 5 },
   menuLine: { width: 18, height: 2, borderRadius: 1, backgroundColor: theme.text },
   backGlyph: { width: 10, height: 10, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: theme.text,

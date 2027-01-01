@@ -10,6 +10,8 @@ const credits = [
   { title: 'Super Smash Bros. Ultimate Series Icons', detail: 'Series emblems in the fighter roster' },
   { title: 'Nintendo · HAL Laboratory', detail: 'Super Smash Bros. Melee character artwork' },
   { title: 'Aether Studios', detail: 'Rivals of Aether II character artwork' },
+  { title: 'Project+ Stream Tool', detail: 'Project+ portraits and stock icons' },
+  { title: 'Project+ Modders Pack', detail: 'Project+ logo' },
   { title: 'start.gg', detail: 'Player profiles, tournaments and bracket data', url: 'https://www.start.gg/' },
   { title: 'Replay channels', detail: 'Tournament footage and thumbnails. Each VOD lists its channel.' },
   { title: 'Tier list authors', detail: 'Individual lists credit their authors and link to sources when available.' },

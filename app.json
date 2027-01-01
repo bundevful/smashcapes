@@ -2,12 +2,12 @@
   "expo": {
     "name": "Smashcapes",
     "slug": "smashcapes",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#141722",
     "android": {
       "package": "app.smashcapes.mobile",
-      "versionCode": 16,
+      "versionCode": 17,
       "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "adaptiveIcon": {
         "foregroundImage": "./mobile/assets/brand/adaptive.png",

@@ -1,3 +1,4 @@
+import type { TrackRequest } from './page-refresh';
 import { games } from '../shared/games.mjs';
 import React, { useMemo, useState } from 'react';
 import { Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
@@ -28,9 +29,9 @@ export function ReplayPreview({ url, videoId, title, detail, label }: {
   </Pressable>;
 }
 
-export function ProfileVods({ playerId, playerTag, events, period, venue, active, refreshSince, openSet }: {
+export function ProfileVods({ playerId, playerTag, events, period, venue, active, refreshSince, openSet, track }: {
   playerId: string; playerTag: string; events: ImportedEvent[]; period: Period; venue: Venue;
-  active: boolean; refreshSince: number; openSet: (id: string) => void;
+  active: boolean; refreshSince: number; track: TrackRequest; openSet: (id: string) => void;
 }) {
   const game = useGame();
   const { policy, loading: loadingChannels } = useVodChannels(game, active, refreshSince);
@@ -54,7 +55,7 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
     text: [eventFilter, playerTag, policy.sharedGames?.[channel] ? '' : games[game].vodSearchName].filter(Boolean).join(' '),
   })),
     ...scope.map(event => [event, playerTag, games[game].vodSearchName].filter(Boolean).join(' '))];
-  const replaySearch = useVodSearch(queries, active && !loadingChannels, policy, refreshSince);
+  const replaySearch = useVodSearch(queries, active && !loadingChannels, policy, refreshSince, track);
   const rows = useMemo(() => {
     const sets: VodSet[] = [];
     for (const event of history) {

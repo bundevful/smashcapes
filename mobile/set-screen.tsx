@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { readSetDetails } from '../shared/account-data.mjs';
 import type { DetailedSet } from '../shared/account-data.mjs';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 import type { CachedRequest } from './query-cache';
 import { findSetVod } from '../shared/vods.mjs';
 import { ReplayPreview, vodUrl } from './vods';
@@ -26,18 +26,20 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
   const game = useGame();
   const [details, setDetails] = useState<DetailedSet | null>(null);
   const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
+  const { revision, reload, track } = useReload();
   const [vodRefresh, setVodRefresh] = useState(0);
   useEffect(() => {
     let current = true;
     setError('');
-    void readSetDetails(request, id).then(result => { if (current) setDetails(result); })
+    void track(readSetDetails(request, id)).then(result => { if (current) setDetails(result); })
       .catch(err => { if (current) setError(err.message); });
     return () => { current = false; };
   }, [id, request, revision]);
   usePageRefresh(active, () => {
-    setVodRefresh(Date.now());
-    void request.invalidate({ SmashcapesSetDetails: { id } }).then(() => setRevision(value => value + 1));
+    return request.invalidate({ SmashcapesSetDetails: { id } }).then(() => {
+      setVodRefresh(Date.now());
+      return reload();
+    });
   });
   const reportedVod = safeVod(details?.vod ?? '');
   const candidate = details?.state === 3 && !reportedVod ? {
@@ -50,7 +52,7 @@ export function SetScreen({ id, active, request, openPlayer, openEvent }: {
   const query = candidate?.players.length === 2 && candidate.players.every(names => names.length) ?
     [candidate.event, ...candidate.players.map(names => names[0]), games[details?.game ?? game].vodSearchName].filter(Boolean).join(' ') : '';
   const { policy, loading } = useVodChannels(details?.game ?? game, active && !!query, vodRefresh);
-  const { videos } = useVodSearch(query ? [query] : [], active && !loading, policy, vodRefresh);
+  const { videos } = useVodSearch(query ? [query] : [], active && !loading, policy, vodRefresh, track);
   const replay = candidate ? findSetVod(videos, candidate) : undefined;
   const vod = reportedVod || (replay ? vodUrl(replay[0]) : '');
   const video = /^(?:https:\/\/(?:www\.|m\.)?youtube\.com\/watch\?(?:[^#]*&)?v=|https:\/\/youtu\.be\/)([\w-]{11})(?:[?&#]|$)/i.exec(vod)?.[1];

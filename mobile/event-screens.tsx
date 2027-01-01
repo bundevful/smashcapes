@@ -1,3 +1,6 @@
+import type { TrackRequest } from './page-refresh';
+import { countryNames } from '../shared/country-names.mjs';
+import { describeLocation } from '../shared/profile-location.mjs';
 import { games } from '../shared/games.mjs';
 import type { GameKey } from '../shared/games.mjs';
 import { GameLogo, useGame } from './game';
@@ -9,7 +12,7 @@ import type { Account, AccountEvent, Attendee, BracketMatch, DiscoverArea, Event
 import { bracketMetrics, layoutBracket, publishedBracketMatches } from '../shared/bracket-layout.mjs';
 import type { CachedRequest } from './query-cache';
 import { usePageActions } from './context-actions';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 import { Avatar, Button, Dropdown, FighterArt, Message, Panel, CategoryTabs, PlayerName, RemoteArt, count, showDate, startgg, styles, theme } from './ui';
 
 import { BracketViewport } from './bracket-viewport';
@@ -17,26 +20,27 @@ import type { BracketCamera } from './bracket-viewport';
 import { MyRun } from './my-run';
 import { SaveButton } from './saved';
 
-export function usePages<T extends { id: string }>(read: (page: number) => Promise<Page<T>>) {
+export function usePages<T extends { id: string }>(read: (page: number) => Promise<Page<T>>, parentTrack?: TrackRequest) {
   const [items, setItems] = useState<T[]>([]);
   const [nextPage, setNextPage] = useState<number | null>(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [issue, setIssue] = useState(0);
+  const { revision: issue, reload, track } = useReload();
   const generation = useRef(0);
   const previousRead = useRef(read);
 
   useEffect(() => {
     let current = true;
     generation.current++;
-    if (previousRead.current !== read) {
-      previousRead.current = read;
+    if (previousRead.current !== read && !parentTrack) {
+      setNextPage(null);
       setItems([]);
     }
+    previousRead.current = read;
     setLoading(true);
     setError('');
-    setNextPage(null);
-    read(1).then(result => {
+    const follow = parentTrack ?? track;
+    follow(read(1)).then(result => {
       if (!current) return;
       setItems(result.items);
       setNextPage(result.nextPage);
@@ -65,7 +69,7 @@ export function usePages<T extends { id: string }>(read: (page: number) => Promi
     }
   }
 
-  return { items, nextPage, loading, error, more, reload: () => setIssue(previous => previous + 1) };
+  return { items, nextPage, loading, error, more, reload };
 }
 
 const eventStatus: Record<string, string> = {
@@ -134,6 +138,10 @@ export function TournamentsScreen(props: EventsProps) {
 }
 
 const radiusOptions = ['25', '50', '100', '250'].map(value => ({ value, label: `${value} km` }));
+const countries = Object.entries(countryNames).map(([value, aliases]) => ({
+  value, label: aliases[0], aliases,
+  icon: <Text>{describeLocation({ city: '', region: '', country: value }).flag}</Text>,
+})).sort((a, b) => a.label.localeCompare(b.label));
 const areaOptions = [{ value: 'world', label: 'Worldwide' }, { value: 'nearby', label: 'Nearby' }, { value: 'country', label: 'By country' }] as const;
 
 type DiscoverProps = Pick<EventsProps, 'request' | 'openTournament' | 'active'>;
@@ -144,7 +152,6 @@ function DiscoverTournaments({ request, openTournament, active }: DiscoverProps)
   const [mode, setMode] = useState<typeof areaOptions[number]['value']>('world');
   const [radius, setRadius] = useState('100');
   const [coordinates, setCoordinates] = useState<[number, number]>();
-  const [countryInput, setCountryInput] = useState('');
   const [country, setCountry] = useState('');
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState('');
@@ -164,7 +171,6 @@ function DiscoverTournaments({ request, openTournament, active }: DiscoverProps)
     }
   }
 
-  const countryCode = countryInput.trim().toUpperCase();
   const area = useMemo<DiscoverArea | undefined>(() => mode === 'world' ? {} : mode === 'country'
     ? country ? { country } : undefined
     : coordinates ? { nearby: { coordinates, radius: Number(radius) } } : undefined, [mode, country, coordinates, radius]);
@@ -180,10 +186,8 @@ function DiscoverTournaments({ request, openTournament, active }: DiscoverProps)
       {!!locationError && <Text style={styles.lossText}>{locationError}</Text>}
     </View>}
     {mode === 'country' && <View style={styles.wrap}>
-      <TextInput accessibilityLabel="Country code" placeholder="Country code (e.g. CL)" placeholderTextColor={theme.muted}
-        autoCapitalize="characters" autoCorrect={false} maxLength={2} value={countryInput}
-        onChangeText={setCountryInput} style={[styles.modalInput, styles.flex]} />
-      <Button label="Search" disabled={!/^[A-Z]{2}$/.test(countryCode)} onPress={() => setCountry(countryCode)} />
+      <Dropdown label="Country" options={countries} selected={country} onChange={setCountry} searchable initiallyOpen={!country} />
+      {!!country && <Button label="Clear" onPress={() => { setCountry(''); setMode('world'); }} />}
     </View>}
     {!!area && <DiscoverResults key={JSON.stringify([scope, area])} game={scope} area={area} request={request} openTournament={openTournament} active={active} />}
   </ScrollView>;
@@ -193,11 +197,10 @@ function DiscoverResults({ game, area, request, openTournament, active }: Discov
   const read = useCallback((page: number) => discoverTournaments(request, page, game, area), [request, game, area]);
   const results = usePages(read);
   async function refresh() {
-    if (results.loading) return;
     await request.invalidate({ SmashcapesDiscoverTournaments: true });
-    results.reload();
+    await results.reload();
   }
-  usePageRefresh(active, () => { void refresh(); });
+  usePageRefresh(active, refresh);
   return <Panel title="Upcoming tournaments">
     {results.items.map(item => <TournamentCard key={item.id} title={item.name} image={item.thumbnail}
       gameKeys={item.games} open={() => openTournament(item.id)}
@@ -226,12 +229,10 @@ function MyEvents({ account, request, openEvent, openTournament, active }: Event
   const upcomingKeys = new Set(upcomingEvents.map(tournamentKey));
   const recent = historyItems.filter(item => !upcomingKeys.has(tournamentKey(item))).sort((a, b) => b.at - a.at);
   async function refresh() {
-    if (history.loading || upcoming.loading) return;
     await request.invalidate({ SmashcapesMyEvents: { slug: account.slug }, SmashcapesUpcoming: { slug: account.slug } });
-    history.reload();
-    upcoming.reload();
+    await Promise.all([history.reload(), upcoming.reload()]);
   }
-  usePageRefresh(active, () => { void refresh(); });
+  usePageRefresh(active, refresh);
 
   return (
     <ScrollView style={styles.flex} contentContainerStyle={[styles.profileScroll, { paddingTop: 15 }]}>
@@ -280,18 +281,18 @@ function MyTournamentCards({ events, openTournament, openEvent }: Pick<EventsPro
 export function TournamentScreen({ id, request, openEvent, active }: Omit<EventsProps, 'account' | 'openTournament'> & { id: string }) {
   const [data, setData] = useState<TournamentDetails>();
   const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
+  const { revision, reload, track } = useReload();
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let current = true;
     setError('');
-    void readTournamentDetails(request, id).then(result => { if (current) setData(result); }).catch(cause => {
+    void track(readTournamentDetails(request, id)).then(result => { if (current) setData(result); }).catch(cause => {
       if (current) setError(cause instanceof Error ? cause.message : 'Tournament details are unavailable.');
     });
     return () => { current = false; };
   }, [request, id, revision]);
 
-  const refresh = () => { void request.invalidate({ SmashcapesTournamentDetails: { id } }).then(() => setRevision(n => n + 1)); };
+  const refresh = () => request.invalidate({ SmashcapesTournamentDetails: { id } }).then(reload);
   usePageRefresh(active, refresh);
   if (!data) return <View style={styles.profileScroll}>{error
     ? <Message title="Could not open this tournament" detail={error} />
@@ -349,11 +350,11 @@ function AttendeeRow({ entry, openPlayer }: { entry: Attendee; openPlayer: (id: 
   </View>;
 }
 
-function Attendees({ request, eventId, openPlayer, revision }: {
-  revision: number; request: CachedRequest; eventId: string; openPlayer: (id: string) => void;
+function Attendees({ request, eventId, openPlayer, revision, track }: {
+  revision: number; track: TrackRequest; request: CachedRequest; eventId: string; openPlayer: (id: string) => void;
 }) {
   const read = useCallback((page: number) => readAttendees(request, eventId, page), [request, eventId, revision]);
-  const { items, nextPage, loading, error, more } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read, track);
   return <Panel title="Attendees">
     {items.map(entry => <AttendeeRow key={entry.id} entry={entry} openPlayer={openPlayer} />)}
     {loading && !items.length && <Message title="Loading attendees" loading />}
@@ -413,7 +414,7 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
   const [loading, setLoading] = useState(true);
   const [countLoaded, setCount] = useState(0);
   const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
+  const { revision, reload, track } = useReload();
   const split = type === 'DOUBLE_ELIMINATION';
   const layout = React.useMemo(() => {
     const updates = new Map(liveSets?.map(item => [item.id, item]));
@@ -430,7 +431,7 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
     setLoading(true);
     setError('');
     setCount(0);
-    readCompleteBracket(request, groupId, value => { if (current) setCount(value); }, () => !current)
+    track(readCompleteBracket(request, groupId, value => { if (current) setCount(value); }, () => !current))
       .then(matches => { if (current) setItems(matches); })
       .catch(err => { if (current) setError(err.message); })
       .finally(() => { if (current) setLoading(false); });
@@ -456,7 +457,7 @@ function Board({ groupId, request, openPlayer, openSet, type, active, live, cont
   }, [active, groupId, live, request]);
 
   usePageRefresh(active, () => {
-    if (!loading) void request.invalidate({ SmashcapesBracket: { id: groupId } }).then(() => setRevision(value => value + 1));
+    return request.invalidate({ SmashcapesBracket: { id: groupId } }).then(reload);
   });
 
   usePageActions(active, [{ label: 'Bracket options', run: () => setShowControls(true) }]);
@@ -572,9 +573,9 @@ function BracketPhase({ phase, request, openPlayer, openSet, active, live, initi
   </View>;
 }
 
-function Seeding({ phaseId, request, openPlayer, revision }: { revision: number; phaseId: string; request: CachedRequest; openPlayer: (id: string) => void }) {
+function Seeding({ phaseId, request, openPlayer, revision, track }: { revision: number; track: TrackRequest; phaseId: string; request: CachedRequest; openPlayer: (id: string) => void }) {
   const read = useCallback((page: number) => readPhaseSeeds(request, phaseId, page), [request, phaseId, revision]);
-  const { items, nextPage, loading, error, more } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read, track);
   const seeds = [...items].sort((a, b) => (a.seed ?? Infinity) - (b.seed ?? Infinity));
   return <View style={styles.sections}>
     {loading && !seeds.length && <Text style={styles.muted}>Loading published seeding…</Text>}
@@ -598,12 +599,12 @@ function useEvent(id: string, request: CachedRequest) {
   const [event, setEvent] = useState<EventDetails | null>(null);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+  const { revision: retry, reload, track } = useReload();
 
   useEffect(() => {
     let current = true;
     setError('');
-    readEventDetails(request, id).then(result => {
+    track(readEventDetails(request, id)).then(result => {
       if (!current) return;
       setEvent(result);
       setPhase(previous => result.phases.some(item => item.id === previous) ? previous : result.phases[0]?.id ?? '');
@@ -611,7 +612,7 @@ function useEvent(id: string, request: CachedRequest) {
     return () => { current = false; };
   }, [request, id, retry]);
 
-  return { event, phase, setPhase, error, retry, reload: () => setRetry(n => n + 1) };
+  return { event, phase, setPhase, error, retry, reload, track };
 }
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: undefined });
@@ -622,17 +623,17 @@ function ResultNames({ entry }: { entry: Attendee }) {
   ) : <Text style={styles.rowTitle} numberOfLines={2}>{entry.name}</Text>;
 }
 
-function Results({ request, id, revision, openPlayer }: {
-  request: CachedRequest; id: string; revision: number; openPlayer: (id: string) => void;
+function Results({ request, id, revision, openPlayer, track }: {
+  request: CachedRequest; id: string; revision: number; track: TrackRequest; openPlayer: (id: string) => void;
 }) {
   const read = useCallback((page: number) => readEventResults(request, id, page), [request, id, revision]);
-  const { items, nextPage, loading, error, more } = usePages(read);
+  const { items, nextPage, loading, error, more } = usePages(read, track);
   const [characters, setCharacters] = useState<Record<string, string>>({});
   const entrants = items.map(item => item.id).join(',');
   useEffect(() => {
     if (!entrants) return;
     let current = true;
-    void readResultCharacters(request, id, entrants.split(','), () => !current)
+    void track(readResultCharacters(request, id, entrants.split(','), () => !current))
       .then(result => { if (current) setCharacters(result); }).catch(() => {});
     return () => { current = false; };
   }, [request, id, entrants, revision]);
@@ -694,7 +695,7 @@ export function BracketViewer({ id, active, request, openPlayer, openSet, initia
   }, [event, request, initialPool]);
   const selected = event?.phases.find(item => item.id === (focusedPhase || phase));
   usePageRefresh(active && !selected, () => {
-    void request.invalidate({ SmashcapesEventDetails: { id } }).then(reload);
+    return request.invalidate({ SmashcapesEventDetails: { id } }).then(reload);
   });
   const age = Date.now() / 1000 - (event?.eventStarts || event?.tournamentStarts || 0);
   const live = event?.state === 'ACTIVE' || (event?.state !== 'COMPLETED' && age >= 0 && age < 12 * 3600);
@@ -714,12 +715,12 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
   account: Account; openBracket: (id: string, pool?: string) => void;
   openSet: (id: string) => void; openScout: (id: string) => void; openTournament: (id: string) => void;
 }) {
-  const { event, phase, setPhase, error, retry, reload } = useEvent(id, request);
+  const { event, phase, setPhase, error, retry, reload, track } = useEvent(id, request);
   const [tab, setTab] = useState<typeof tabs[number]['value']>('details');
   const [entry, setEntry] = useState<MyEntry | null>(null);
   useEffect(() => {
     let current = true;
-    void readMyEntry(request, id, account.id).then(result => {
+    void track(readMyEntry(request, id, account.id)).then(result => {
       if (!current) return;
       setEntry(result);
       if (!result) setTab(previous => previous === 'run' ? 'details' : previous);
@@ -727,7 +728,7 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
     return () => { current = false; };
   }, [id, account.id, request, retry]);
   usePageRefresh(active, () => {
-    void request.invalidate({
+    return request.invalidate({
       SmashcapesEventDetails: { id }, SmashcapesAttendees: { id },
       SmashcapesResults: { id }, SmashcapesResultPicks: { id }, SmashcapesPhaseSeeds: { id: phase },
       SmashcapesMyEntry: { id, user: account.id }, SmashcapesMyRun: { id },
@@ -771,9 +772,9 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
         {!!error && <Text style={styles.lossText}>{error}</Text>}
       </View>
       <CategoryTabs options={entry ? tabs : tabs.filter(item => item.value !== 'run')} selected={tab} onChange={setTab} label="Event categories" />
-      {tab === 'run' && !!entry && <MyRun entry={entry} id={id} revision={retry} request={request}
+      {tab === 'run' && !!entry && <MyRun entry={entry} id={id} revision={retry} track={track} request={request}
         openScout={openScout} openSet={openSet} openPool={poolId => openBracket(id, poolId)} />}
-      {tab === 'details' && event.state === 'COMPLETED' && <Results request={request} id={id} revision={retry} openPlayer={openPlayer} />}
+      {tab === 'details' && event.state === 'COMPLETED' && <Results request={request} id={id} revision={retry} track={track} openPlayer={openPlayer} />}
       {tab === 'details' && <Panel title="Event details">
         <GameLogo game={event.game} />
         {!!event.eventStarts && <Text style={styles.text}>Event starts {fullDate.format(event.eventStarts * 1000)}</Text>}
@@ -785,11 +786,11 @@ export function EventScreen({ id, request, openPlayer, openBracket, openSet, ope
           <Button label="View attendees" onPress={() => setTab('attendees')} />
         </View>
       </Panel>}
-      {tab === 'attendees' && <Attendees request={request} eventId={id} revision={retry} openPlayer={openPlayer} />}
+      {tab === 'attendees' && <Attendees request={request} eventId={id} revision={retry} track={track} openPlayer={openPlayer} />}
       {tab === 'seeding' && <Panel title="Published seeding">
         {event.phases.length > 1 && <Dropdown options={event.phases.map(item => ({ value: item.id, label: item.name }))}
           selected={phase} onChange={setPhase} label="Seeding phase" />}
-        {selected && <Seeding key={selected.id} phaseId={selected.id} revision={retry} request={request} openPlayer={openPlayer} />}
+        {selected && <Seeding key={selected.id} phaseId={selected.id} revision={retry} track={track} request={request} openPlayer={openPlayer} />}
       </Panel>}
     </ScrollView>
   );

@@ -1,3 +1,4 @@
+import type { TrackRequest } from './page-refresh';
 import { games } from '../shared/games.mjs';
 import { GameLogo, useGame } from './game';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -11,7 +12,7 @@ import type { PlayerRanking } from '../shared/player-history.mjs';
 import type { ImportedEvent } from '../shared/startgg.mjs';
 import type { CachedRequest } from './query-cache';
 import { characterRoles } from '../shared/character-roles.mjs';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 
 import { emptyHistoryLabel, hasPlayedSets, periods, venues } from './profile-filters';
 import { Scout, SetRow, Trends } from './profile-insights';
@@ -265,14 +266,14 @@ function ProfileContent({ profile, threshold, pocketThreshold, tab, switchTab, o
   );
 }
 
-function UpcomingProfileEvents({ player, request, venue, revision, openEvent }: {
-  player: Player; request: CachedRequest; venue: Venue; revision: number; openEvent: (id: string) => void;
+function UpcomingProfileEvents({ player, request, venue, revision, openEvent, track }: {
+  player: Player; request: CachedRequest; venue: Venue; revision: number; track: TrackRequest; openEvent: (id: string) => void;
 }) {
   const game = useGame();
   const read = useCallback((page: number) => player.accountId && player.slug
     ? readUpcomingEvents(request, { id: player.accountId, slug: player.slug }, page, game)
     : Promise.resolve({ items: [], nextPage: null }), [player.accountId, player.slug, request, revision, game]);
-  const upcoming = usePages(read);
+  const upcoming = usePages(read, track);
   const now = Date.now() / 1000;
   const rows = upcoming.items.filter(event => event.at >= now && (venue === 'all' || event.online === (venue === 'online')))
     .sort((a, b) => a.at - b.at);
@@ -303,15 +304,15 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
   const [viewerMain, setViewerMain] = useState<string>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
+  const { revision: retry, reload, track } = useReload();
   const [vodRefresh, setVodRefresh] = useState(0);
 
   useEffect(() => {
     let current = true;
     setLoading(true);
     setError('');
-    void readProfileLinks(request, id).then(result => { if (current) setLinks(result); }).catch(() => {});
-    readPlayerHistory(request, { id }, 1, game).then(data => {
+    void track(readProfileLinks(request, id)).then(result => { if (current) setLinks(result); }).catch(() => {});
+    track(readPlayerHistory(request, { id }, 1, game)).then(data => {
       if (!current) return;
       setPlayer(data.player);
       setEvents(data.events);
@@ -327,7 +328,7 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
   useEffect(() => {
     let current = true;
     setRankingsError(false);
-    void readPlayerRankings(request, id, game).then(rows => {
+    void track(readPlayerRankings(request, id, game)).then(rows => {
       if (current) setRankings(rows);
     }).catch(() => { if (current) setRankingsError(true); });
     return () => { current = false; };
@@ -349,15 +350,14 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
   }
 
   async function refresh() {
-    setVodRefresh(Date.now());
-    if (loading) return;
     await request.invalidate({ SmashcapesHistory: { id }, SmashcapesUltimateHistory: { id }, SmashcapesGameHistory: { id }, SmashcapesProfileLinks: { id },
       SmashcapesPlayerRankings: { id, game: games[game].id },
       ...(player?.slug ? { SmashcapesUpcoming: { slug: player.slug } } : {}) });
-    setRetry(n => n + 1);
+    setVodRefresh(Date.now());
+    await reload();
   }
 
-  usePageRefresh(active, () => { void refresh(); });
+  usePageRefresh(active, refresh);
   usePageActions(active, player ? [
     ...(nextPage ? [{ label: 'Load older sets', disabled: loading, run: () => { void loadOlder(); } }] : []),
     { label: 'Compare', run: () => openCompare(id) },
@@ -447,8 +447,8 @@ export function ProfileScreen({ id, request, openPlayer, openEvent, openSet, ope
           <Text selectable style={styles.text}>{player.bio}</Text>
         </Panel>}
         {tab === 'Events' && !!player.accountId && <UpcomingProfileEvents player={player} request={request} venue={venue}
-          revision={retry} openEvent={openEvent} />}
-        {tab === 'VODs' ? <ProfileVods playerId={id} playerTag={player.tag} events={events} period={period} venue={venue} active={active} refreshSince={vodRefresh} openSet={openSet} />
+          revision={retry} track={track} openEvent={openEvent} />}
+        {tab === 'VODs' ? <ProfileVods playerId={id} playerTag={player.tag} events={events} period={period} venue={venue} active={active} refreshSince={vodRefresh} track={track} openSet={openSet} />
           : tab === 'Rankings' ? <Panel title="Rankings" detail={games[game].name}>
             {rankings?.map(row => <View key={row.id} style={styles.dataRow}>
               {!!row.image && <RemoteArt uri={row.image} width={34} height={34} />}

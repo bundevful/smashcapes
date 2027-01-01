@@ -16,6 +16,7 @@ const channelId = /^UC[A-Za-z0-9_-]{22}$/;
 const gameMarkers = {
   ssbu: /\b(?:ultimate|ssbu)\b/i,
   melee: /\b(?:melee|ssbm)\b/i,
+  pplus: /(?:\bproject\s*\+|\bp\+|\b(?:project plus|pplus)\b)/i,
   roa2: /\b(?:rivals (?:of aether )?(?:ii|2)|roa\s*2|r2cs)\b/i,
 };
 
@@ -70,13 +71,15 @@ function matchesGame(title, game, candidates) {
   if (marked.length) return marked.length === 1 && marked[0] === game;
   if (/\brivals of aether\b/i.test(title)) return false;
   const text = normalize(title);
+  if (/\bknuckles\b/.test(text)) return game === 'pplus';
+  if (game === 'pplus') return false;
   const ultimate = fighterHints.ssbu.test(text);
   const smash = ultimate || fighterHints.melee.test(text);
   const rivals = fighterHints.roa2.test(text);
   if (rivals) return !smash && game === 'roa2';
   if (ultimate) return game === 'ssbu';
   if (!candidates) return !smash || game !== 'roa2';
-  return smash && game !== 'roa2' && !(candidates.includes('ssbu') && candidates.includes('melee'));
+  return smash && game !== 'roa2' && candidates.filter(key => key !== 'roa2').length === 1;
 }
 
 export function fallbackVodPolicy(game = defaultGame) {

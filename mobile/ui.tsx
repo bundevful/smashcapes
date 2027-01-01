@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { StyleProp, TextStyle } from 'react-native';
 import type { RecordLine } from './api';
 import { fighterArtwork } from './fighters';
@@ -82,15 +82,21 @@ export function CategoryTabs<T extends string>({ options, selected, onChange, la
   </ScrollView>;
 }
 
-export function Dropdown<T extends string>({ options, selected, onChange, label }: {
-  options: readonly { value: T; label: string; icon?: React.ReactNode; prefix?: string }[]; selected: T; onChange: (value: T) => void; label: string;
+export function Dropdown<T extends string>({ options, selected, onChange, label, searchable, initiallyOpen = false, showCheck = false }: {
+  options: readonly { value: T; label: string; icon?: React.ReactNode; prefix?: string; aliases?: string[] }[];
+  selected: T; onChange: (value: T) => void; label: string; searchable?: boolean; initiallyOpen?: boolean; showCheck?: boolean;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(initiallyOpen);
+  const [search, setSearch] = React.useState('');
+  const normalize = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  const query = normalize(search);
+  const visible = query ? options.filter(item => [item.label, item.value, ...(item.aliases ?? [])]
+    .some(name => normalize(name).includes(query))) : options;
   const option = options.find(option => option.value === selected);
   const title = option?.label ?? label;
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={title === label ? label : `${label}, ${option?.prefix ? `${option.prefix} ` : ''}${title}`}
-      accessibilityState={{ expanded: open }} hitSlop={controlHitSlop} onPress={() => setOpen(true)}
+      accessibilityState={{ expanded: open }} hitSlop={controlHitSlop} onPress={() => { setSearch(''); setOpen(true); }}
       style={({ pressed }) => [styles.filter, !!option?.icon && styles.dropdownIconRow, pressed && styles.pressed]}>
       {option?.icon}
       <PlayerName tag={title} prefix={option?.prefix} style={[styles.text, !!option?.icon && styles.dropdownIconText]} suffix="  ▾" />
@@ -100,8 +106,11 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
         <Pressable accessibilityLabel={`Close ${label}`} onPress={() => setOpen(false)} style={StyleSheet.absoluteFill} />
         <View style={styles.dropdown}>
           <Text accessibilityRole="header" style={styles.panelTitle}>{label}</Text>
-          <ScrollView style={{ maxHeight: 320 }}>
-            {options.map(option => <Pressable key={option.value} accessibilityRole="radio"
+          {searchable && <TextInput accessibilityLabel="Search countries" placeholder="Search countries"
+            placeholderTextColor={theme.muted} autoCorrect={false} value={search} onChangeText={setSearch} style={styles.modalInput} />}
+          <ScrollView key={query} style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
+            {!visible.length && <Text style={styles.muted}>No countries found.</Text>}
+            {visible.map(option => <Pressable key={option.value} accessibilityRole="radio"
               accessibilityState={{ checked: option.value === selected }}
               onPress={() => { onChange(option.value); setOpen(false); }}
               style={({ pressed }) => [styles.dropdownItem, !!option.icon && styles.dropdownIconRow,
@@ -109,6 +118,7 @@ export function Dropdown<T extends string>({ options, selected, onChange, label 
               {option.icon}
               <PlayerName tag={option.label} prefix={option.prefix}
                 style={[option.value === selected ? styles.accent : styles.text, !!option.icon && styles.dropdownIconText]} />
+              {showCheck && option.value === selected && <Text style={[styles.accent, { marginLeft: 'auto' }]}>✓</Text>}
             </Pressable>)}
           </ScrollView>
         </View>

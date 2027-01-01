@@ -1,3 +1,4 @@
+import type { TrackRequest } from './page-refresh';
 import React, { useEffect, useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { FighterRecord } from './api';
@@ -9,7 +10,7 @@ import { fighterArtwork, fighterId, fighterMembers, fighterName, fighterNumber, 
 import { GameLogo, useGame } from './game';
 import type { GameKey } from '../shared/games.mjs';
 import { HorizontalScroll } from './use-navigation-drawer';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 import type { CachedRequest } from './query-cache';
 import { tierSorts } from './tier-post-api';
 import type { TierSort } from './tier-post-api';
@@ -40,7 +41,7 @@ export function FighterLink({ name, size = 30, label, openFighter }: {
   if (!id) return <FighterArt name={name} size={size} variant="stock" framed={false} />;
   return <Pressable accessibilityRole="link" accessibilityLabel={label ?? `Open ${fighterName(id)} fighter page`}
     onPress={() => openFighter(id)} hitSlop={5} style={({ pressed }) => pressed && styles.pressed}>
-    {game === 'ssbu' ? <StockGroup id={id} size={size} /> :
+    {game === 'ssbu' || id === 'sheik_zelda' ? <StockGroup id={id} size={size} /> :
       <FighterArt name={name} size={size} variant="stock" framed={false} />}
   </Pressable>;
 }
@@ -337,8 +338,8 @@ export function FighterTierScreen({ id, type, active, catalog, openFighter }: {
   </FighterScroll>;
 }
 
-function PersonalMatchups({ id, viewerId, request, openFighter, revision }: {
-  id: string; viewerId?: string; request: CachedRequest; openFighter: OpenFighter; revision: number;
+function PersonalMatchups({ id, viewerId, request, openFighter, revision, track }: {
+  id: string; viewerId?: string; request: CachedRequest; openFighter: OpenFighter; revision: number; track: TrackRequest;
 }) {
   const game = useGame();
   const [rows, setRows] = useState<FighterRecord[]>([]);
@@ -346,7 +347,7 @@ function PersonalMatchups({ id, viewerId, request, openFighter, revision }: {
   useEffect(() => {
     if (!viewerId) return;
     let current = true;
-    void readPlayerHistory(request, { id: viewerId }, 1, game).then(data => {
+    void track(readPlayerHistory(request, { id: viewerId }, 1, game)).then(data => {
       if (!current) return;
       const profile = deviceProfile(data.events, buildDirectory(data.events), viewerId, 'all', 'all');
       const chosen = new Set([id, ...fighterMembers(id, game)]);
@@ -383,7 +384,7 @@ function FighterBanner({ id, openFighter }: { id: string; openFighter: OpenFight
   const game = useGame();
   const { width } = useWindowDimensions();
   const members = fighterMembers(id, game);
-  const portraits = fighterArtwork(id, 'portrait', game) ? [id] : members;
+  const portraits = id === 'sheik_zelda' || !fighterArtwork(id, 'portrait', game) ? members : [id];
   const number = fighterNumber(id, game);
 
   return <View style={local.banner}>
@@ -398,10 +399,13 @@ function FighterBanner({ id, openFighter }: { id: string; openFighter: OpenFight
     <View style={local.bannerBody}>
       {!!number && <Text style={local.fighterNumber}>No. {number}</Text>}
       <Text accessibilityRole="header" style={[styles.profileTitle, local.bannerTitle]}>{fighterName(id)}</Text>
-      <View style={local.bannerLinks}>
-        {members.map(member => <ExternalLink key={member} url={frameDataUrl(member, game)}
-          label={members.length === 1 ? 'Frame data' : `${fighterName(member)} frame data`} />)}
-      </View>
+      {game !== 'pplus' && <View style={local.bannerLinks}>
+        {members.map(member => {
+          const url = frameDataUrl(member, game);
+          return url && <ExternalLink key={member} url={url}
+            label={members.length === 1 ? 'Frame data' : `${fighterName(member)} frame data`} />;
+        })}
+      </View>}
       {members.length > 1 && <View style={local.bannerLinks}>
         {members.map(member => <FighterTile key={member} id={member} openFighter={openFighter} />)}
       </View>}
@@ -424,10 +428,10 @@ export function FighterScreen({ id, active, catalog, viewerId, request, openFigh
   const profile = catalog.data?.fighterProfiles.find(item => fighterId(item.fighterId, game) === id);
 
   const [tab, setTab] = useState('placements');
-  const [revision, setRevision] = useState(0);
-  function refresh() {
-    catalog.refresh();
-    if (viewerId) void request.invalidate({ SmashcapesHistory: { id: viewerId } }).then(() => setRevision(n => n + 1));
+  const { revision, reload, track } = useReload();
+  async function refresh() {
+    const history = viewerId && tab === 'matchups' ? request.invalidate({ SmashcapesHistory: { id: viewerId } }).then(reload) : undefined;
+    await Promise.all([catalog.refresh(), history]);
   }
   const sections = [
     { value: 'placements', label: 'Tier placements' },
@@ -481,7 +485,7 @@ export function FighterScreen({ id, active, catalog, viewerId, request, openFigh
     {selected === 'resources' && !!profile?.links.length && <Panel title="Resources">
       {profile.links.map(link => <ExternalLink key={`${link.url}-${link.label}`} url={link.url} label={link.label} />)}
     </Panel>}
-    {selected === 'matchups' && <PersonalMatchups id={id} viewerId={viewerId} request={request} openFighter={openFighter} revision={revision} />}
+    {selected === 'matchups' && <PersonalMatchups id={id} viewerId={viewerId} request={request} openFighter={openFighter} revision={revision} track={track} />}
   </FighterScroll>;
 }
 

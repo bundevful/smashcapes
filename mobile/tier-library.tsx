@@ -6,7 +6,7 @@ import { type FighterCatalogState } from './fighter-catalog-cache';
 import type { PublicationType } from './fighter-catalog';
 import { PublicationBlock, publishedDate, TierListsScreen } from './fighter-screens';
 import { GameLogo, useGame } from './game';
-import { usePageRefresh } from './page-refresh';
+import { usePageRefresh, useReload } from './page-refresh';
 import { SaveButton, useBookmark } from './saved';
 import { RowActions, usePageActions } from './context-actions';
 import { TierAuthor, useTierAuthors } from './tier-post-author';
@@ -51,6 +51,7 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
   openPlayer: (id: string) => void; request: Request;
 }) {
   const game = useGame();
+  const canPublish = tierPostingAvailable && game !== 'pplus';
   const draftScope = draftFile(accountId);
   const [tab, setTab] = useState<TierTab>('all');
   const [sort, setSort] = useState<TierSort>('recent');
@@ -62,7 +63,7 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
   const [mine, setMine] = useState<TierPostSummary[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [mineNext, setMineNext] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
+  const { revision, reload, track } = useReload();
   const [error, setError] = useState('');
   const [draftError, setDraftError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -79,13 +80,13 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
   }, [active, draftScope]);
 
   useEffect(() => {
-    if (!tierPostingAvailable || !active) return;
+    if (!canPublish || !active) return;
     const generation = ++pageRequest.current;
     let current = true;
     setError('');
     setLoading(true);
     const token = tab === 'mine' ? accessToken() : Promise.resolve(undefined);
-    void token.then(value => feedTierPosts(game, undefined, value, tab === 'mine' ? 'recent' : sort)).then(page => {
+    void track(token.then(value => feedTierPosts(game, undefined, value, tab === 'mine' ? 'recent' : sort))).then(page => {
       if (!current) return;
       if (tab === 'mine') { setMine(page.items); setMineNext(page.next); }
       else { setFeed(page.items); setNext(page.next); }
@@ -94,7 +95,9 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
     return () => { current = false; if (pageRequest.current === generation) pageRequest.current++; };
   }, [game, tab, sort, active, revision, accessToken]);
 
-  const refresh = () => { setRevision(value => value + 1); if (tab === 'all') catalog.refresh(); };
+  async function refresh() {
+    await Promise.all([canPublish && reload(), tab === 'all' && catalog.refresh()]);
+  }
   usePageRefresh(active && tab === 'mine', refresh);
 
   async function more() {
@@ -210,7 +213,7 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
           </View>)}
         </Panel>
         <Panel title="Published">
-          {!tierPostingAvailable ? <Text style={styles.muted}>Community publishing is not connected.</Text> :
+          {game === 'pplus' ? <Text style={styles.muted}>Project+ tier lists are saved as drafts on this device.</Text> : !tierPostingAvailable ? <Text style={styles.muted}>Community publishing is not connected.</Text> :
             !mine.length && !loading && <Text style={styles.muted}>No published tier lists for this game.</Text>}
           {mine.map(item => <View key={item.id} style={styles.dataRow}>
             <Pressable accessibilityRole="link" style={styles.flex} onPress={() => openCommunity(item.id)}>
@@ -230,7 +233,7 @@ export function TierLibrary({ catalog, active, initialFighter, openPublication, 
       onPress={() => setEditor(newTierDraft(game))}>
       <Text style={local.createText}>+ Create</Text>
     </Pressable>
-    {editor && <TierPostEditor key={editor.id} draft={editor} canPublish={tierPostingAvailable}
+    {editor && <TierPostEditor key={editor.id} draft={editor} canPublish={canPublish}
       onSave={save} onPublish={publish} onClose={() => setEditor(undefined)} />}
   </View>;
 }
@@ -243,12 +246,12 @@ export function CommunityTierPostScreen({ id, active, openFighter, openPlayer, r
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<TierDraft>();
-  const [revision, setRevision] = useState(0);
+  const { revision, reload, track } = useReload();
   const authors = useTierAuthors(entry ? [id] : [], request);
   const bookmark = useBookmark({ id, title: entry?.title ?? '', detail: entry?.author, game: entry?.game, kind: 'community-tier-post' });
   const scope = draftFile(accountId);
   const ownsPost = id.split('-')[0] === accountId;
-  const refresh = () => setRevision(value => value + 1);
+  const refresh = () => reload();
   usePageRefresh(active, refresh);
   usePageActions(active, entry ? [
     ...(ownsPost ? [
@@ -260,7 +263,7 @@ export function CommunityTierPostScreen({ id, active, openFighter, openPlayer, r
   useEffect(() => {
     let current = true;
     setError('');
-    void accessToken().then(token => fetchTierPost(id, token)).catch(() => fetchTierPost(id)).then(value => {
+    void track(accessToken().then(token => fetchTierPost(id, token)).catch(() => fetchTierPost(id))).then(value => {
       if (current) setEntry(value);
     }).catch(cause => { if (current) setError(cause instanceof Error ? cause.message : 'Could not open this tier list.'); });
     return () => { current = false; };
@@ -288,7 +291,7 @@ export function CommunityTierPostScreen({ id, active, openFighter, openPlayer, r
   async function publish(draft: TierDraft) {
     const drafts = draftsFrom(await readCacheFile(scope));
     await publishTierPost(id, draft.post, await accessToken());
-    refresh();
+    void refresh().catch(() => {});
     try {
       if (drafts.some(item => item.id === draft.id)) {
         await writeCacheFile(scope, JSON.stringify(drafts.filter(item => item.id !== draft.id)));

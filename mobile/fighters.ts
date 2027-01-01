@@ -1,5 +1,6 @@
 import type { GameKey } from '../shared/games.mjs';
 import { meleeArtwork } from './melee-art';
+import { pplusArtwork } from './pplus-art';
 import { roa2Artwork } from './roa2-art';
 import type { ImageSourcePropType } from 'react-native';
 
@@ -167,7 +168,7 @@ export function normalizeFighterName(name: string) {
     .replace(/&/g, ' and ').replace(/[.’']/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-const otherRosters = { melee: meleeArtwork, roa2: roa2Artwork };
+const otherRosters = { melee: meleeArtwork, pplus: pplusArtwork, roa2: roa2Artwork };
 const meleeRoster = [
   'dr_mario', 'mario', 'luigi', 'bowser', 'peach', 'yoshi', 'donkey_kong', 'captain_falcon', 'ganondorf',
   'falco', 'fox', 'ness', 'ice_climbers', 'kirby', 'samus', 'zelda', 'sheik', 'link', 'young_link',
@@ -181,6 +182,11 @@ export function fighterId(name: string, game: GameKey = 'ssbu'): string | undefi
     const id = ({ lareina: 'la_reina', big_gouie: 'gouie' } as Record<string, string>)[key] ?? key;
     return Object.hasOwn(roa2Artwork, id) ? id : undefined;
   }
+  if (game === 'pplus') {
+    if (key === 'sheik_zelda' || key === 'zelda_sheik') return 'sheik_zelda';
+    const id = key === 'dedede' ? 'king_dedede' : artId;
+    return Object.hasOwn(pplusArtwork, id) ? id : undefined;
+  }
   if (game === 'melee') {
     const id = key === 'icies' || key === 'ice_climber' ? 'ice_climbers' : artId;
     return Object.hasOwn(meleeArtwork, id) ? id : undefined;
@@ -191,17 +197,20 @@ export function fighterId(name: string, game: GameKey = 'ssbu'): string | undefi
 }
 
 export function fighterName(id: string): string {
+  if (id === 'sheik_zelda') return 'Sheik / Zelda';
   if (Object.hasOwn(displayNames, id)) return displayNames[id];
   if (Object.hasOwn(fighterGroups, id)) return fighterGroups[id].map(fighterName).join(' / ');
   return id.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 }
 
 export function fighterMembers(id: string, game: GameKey = 'ssbu'): string[] {
+  if (game === 'pplus' && id === 'sheik_zelda') return ['sheik', 'zelda'];
   if (game !== 'ssbu') return [id];
   return Object.hasOwn(fighterGroups, id) ? fighterGroups[id] : [id];
 }
 
 export function frameDataUrl(id: string, game: GameKey = 'ssbu') {
+  if (game === 'pplus') return undefined;
   if (game === 'roa2') return `https://dragdown.wiki/wiki/RoA2/${fighterName(id).replace(/ /g, '_')}`;
   if (game === 'melee') return 'https://meleeframedata.com/' + (({ dr_mario: 'dr._mario', mr_game_and_watch: 'mr._game_%26_watch' } as Record<string, string>)[id] ?? id);
   return `https://ultimateframedata.com/${frameDataSlugs[id] ?? id}`;
@@ -234,6 +243,7 @@ export const fighterRoster = Object.keys(fighterNumbers);
 export function fightersForGame(game: GameKey) {
   if (game === 'ssbu') return fighterRoster;
   if (game === 'melee') return meleeRoster;
+  if (game === 'pplus') return Object.keys(pplusArtwork);
   return Object.keys(roa2Artwork).sort((a, b) => fighterName(a).localeCompare(fighterName(b)));
 }
 
@@ -244,10 +254,11 @@ export function fighterNumber(id: string, game: GameKey = 'ssbu'): string {
 
 export function fighterArtwork(name: string, variant: 'portrait' | 'stock', game: GameKey = 'ssbu'): ImageSourcePropType | undefined {
   if (/^random(?: character)?$/i.test(name.trim())) {
-    if (game !== 'ssbu') return undefined;
+    if (game !== 'ssbu' && game !== 'pplus') return undefined;
     return require('./assets/roster/random-stock.png') as ImageSourcePropType;
   }
   const key = normalizeFighterName(name);
+  if (game === 'pplus' && (key === 'sheik_zelda' || key === 'zelda_sheik')) return pplusArtwork.sheik[variant];
   if (game === 'roa2' && key === 'big_gouie' && variant === 'stock') {
     return require('./assets/roa2/big_gouie-stock.webp') as ImageSourcePropType;
   }

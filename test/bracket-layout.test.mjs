@@ -113,14 +113,15 @@ test('loads a combined event schedule with game IDs and filters Melee doubles', 
   const ultimate = { id: 9, name: 'Ultimate Singles', videogame: { id: 1386 } };
   const melee = { id: 10, name: 'Melee Singles', videogame: { id: 1 }, phases: [] };
   const rivals = { ...melee, id: 13, name: 'Rivals II Singles', videogame: { id: 53945 } };
+  const projectPlus = { ...melee, id: 14, name: 'Project+ Singles', videogame: { id: 33602 } };
   const doubles = { ...melee, id: 11, name: 'Melee Doubles', teamRosterSize: { maxPlayers: 2 } };
   const unsupported = { id: 12, name: 'Another game', videogame: { id: 3 } };
   const accountEvents = async query => {
-    assert.match(query, /videogameId: \[1386, 1, 53945\]/);
-    return { user: { events: { nodes: [ultimate, melee, rivals, doubles, unsupported], pageInfo: { totalPages: 1 } } } };
+    assert.match(query, /videogameId: \[1386, 1, 33602, 53945\]/);
+    return { user: { events: { nodes: [ultimate, melee, rivals, projectPlus, doubles, unsupported], pageInfo: { totalPages: 1 } } } };
   };
   assert.deepEqual((await readMyEvents(accountEvents, 'user/sample', 1, 'all')).items.map(item => [item.id, item.game]),
-    [['9', 'ssbu'], ['10', 'melee'], ['13', 'roa2']]);
+    [['9', 'ssbu'], ['10', 'melee'], ['13', 'roa2'], ['14', 'pplus']]);
   const details = await readEventDetails(async query => {
     assert.match(query, /rulesMarkdown matchRulesMarkdown/);
     return { event: { ...melee, rulesMarkdown: '  Bring a controller.  ' } };

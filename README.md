@@ -1,6 +1,6 @@
 # Smashcapes
 
-Check your bracket, scout your next opponent, watch matches, and share tier lists in one app for **Super Smash Bros. Ultimate**, **Super Smash Bros. Melee**, and **Rivals of Aether II**.
+Check your bracket, scout your next opponent, watch matches, and share tier lists in one app for **Super Smash Bros. Ultimate**, **Super Smash Bros. Melee**, **Project+**, and **Rivals of Aether II**.
 
 > **AI disclosure** · Smashcapes is fully vibecoded. It was built with AI for one purpose — to give players a useful, all-in-one companion for tournament day.
 
@@ -8,11 +8,11 @@ Check your bracket, scout your next opponent, watch matches, and share tier list
 
 1. Download the **Android ARM64 APK** from the [latest release](https://github.com/bundevful/smashcapes/releases/latest). Open the file and follow Android’s installation prompts.
 2. Tap **Connect with start.gg**, approve access in your browser, and return to Smashcapes. Your profile and tournament history will load automatically.
-3. Open the menu in the top left and pick a game. Your profile, fighter roster, and tier lists switch with it.
+3. Open the menu in the top left and pick a game. Your profile, fighter roster, and tier lists switch with it. Project+ includes the community v5 rankings and supports local drafts for your own lists.
 
 ## On tournament day
 
-- **Find a tournament.** Use **Discover** to look for upcoming tournaments by game, country, or distance. **My tournaments** shows your registrations and past events across one or all three games.
+- **Find a tournament.** Use **Discover** to look for upcoming tournaments by game, country, or distance. **My tournaments** shows your registrations and past events across one or all four games.
 - **Follow your run.** Open a tournament, select an event, and check **My run** for your next opponent, station, and pool when available. Tap a set to see its score and recorded character picks.
 - **Navigate the bracket.** Drag to pan and pinch to zoom. Open **⋮ → Bracket options** to highlight a player by tag or seed, jump to a match, or fit the bracket to your screen.
 - **Scout an opponent.** Tap a player in the bracket or attendee list. Check **Head-to-Head** for repeat opponents, **Matchups** for character records, or **⋮ → Compare** to put two profiles side by side.
@@ -80,7 +80,7 @@ The app defaults to the production Worker. Set `EXPO_PUBLIC_TIER_POSTS_URL` to a
 
 ### Curated catalog and VOD channels
 
-To publish an Ultimate entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs`. For Melee and Rivals II, use `melee/publications/` or `roa2/publications/` and pass `melee` or `roa2` to the script. All catalogs use the categories in `library-categories.json`. Game-specific catalog folders also support `tier_lists/`, `matchup_charts/`, and `fighters/`. Keep document IDs stable so existing bookmarks can reopen them.
+To publish an Ultimate entry, add a JSON document to `publications/` in the data repository and run `node scripts/build-index.mjs`. For Melee, Project+, and Rivals II, use the corresponding `melee/`, `pplus/`, or `roa2/` folder and pass that game key to the script. All catalogs use the categories in `library-categories.json`. Game-specific catalog folders also support `tier_lists/`, `matchup_charts/`, and `fighters/`. Keep document IDs stable so existing bookmarks can reopen them.
 
 New documents use `schemaVersion: 1`, `game: "ssbu"`, `game: "melee"`, or `game: "roa2"`, a unique slug `id`, `title`, `author`, `publishedAt` (YYYY-MM-DD), and one or more `categoryIds`. Optional fields include `sourceUrl`, `summary`, `fighterIds` using roster IDs.
 
@@ -94,7 +94,7 @@ Add an optional `description` (up to 6,000 characters) to explain a publication 
 
 An optional `fighterProfiles` array can list files under a catalog's `fighters/` folder. Each document uses `schemaVersion: 1`, `type: "fighter-profile"`, the matching `game`, and a `fighterId`. Optional arrays accept `players` with `tag`, `playerId`, `detail`, and `sourceUrl`, `results` with `label`, `eventId`, and `url`, and `links` with `label` and `url`. Player and event IDs are start.gg IDs.
 
-Edit `vod_channels.json` in the data repository to approve YouTube channels per game. Under `games.ssbu`, `games.melee`, or `games.roa2`, use the channel's stable `UC…` ID as the key and give it a `name`. All channels exclude conflicting game and fighter names. Channels listed for multiple games require a game name or distinctive fighters. Set `requireGameTag: true` to apply the same check to a channel listed for one game. Ambiguous titles are skipped. The app treats Walito_10 as a shared Ultimate and Rivals II channel when an older catalog lists it only under Ultimate. The app checks the video's actual channel ID and caches the last valid list for offline use.
+Edit `vod_channels.json` in the data repository to approve YouTube channels per game. Under `games.ssbu`, `games.melee`, `games.pplus`, or `games.roa2`, use the channel's stable `UC…` ID as the key and give it a `name`. All channels exclude conflicting game and fighter names. Channels listed for multiple games require a game name or distinctive fighters. Set `requireGameTag: true` to apply the same check to a channel listed for one game. Ambiguous titles are skipped. The app treats Walito_10 as a shared Ultimate and Rivals II channel when an older catalog lists it only under Ultimate. The app checks the video's actual channel ID and caches the last valid list for offline use.
 
 ### Android release setup
 
