@@ -4,8 +4,7 @@ import {
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import appConfig from '../app.json';
-import { UpdateLink, UpdateProvider } from './updates';
+import { installedVersion, UpdateLink, UpdateProvider } from './updates';
 import { Credits } from './credits';
 import { defaultGame, games, isGame } from '../shared/games.mjs';
 import type { GameKey } from '../shared/games.mjs';
@@ -193,7 +192,7 @@ function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
           <Text style={styles.muted}>Credits</Text>
         </Pressable>
         <View style={[styles.spaceBetween, local.drawerVersion]}>
-          <Text style={styles.small}>v{appConfig.expo.version}</Text>
+          <Text style={styles.small}>v{installedVersion}</Text>
           <UpdateLink />
         </View>
       </Animated.View>

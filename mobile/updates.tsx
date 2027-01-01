@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { nativeApplicationVersion } from 'expo-application';
 import appConfig from '../app.json';
 import { latestReleaseUrl, readRelease } from '../shared/releases.mjs';
 import type { Release } from '../shared/releases.mjs';
@@ -7,7 +8,7 @@ import { readCacheFile, writeCacheFile } from './cache-storage';
 import { installSettings, installUpdate } from './install-update';
 import { Button, styles } from './ui';
 
-const installed = appConfig.expo.version;
+export const installedVersion = nativeApplicationVersion ?? appConfig.expo.version;
 const android = Platform.OS === 'android';
 const Updates = createContext({ available: false, check: () => {} });
 
@@ -40,7 +41,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
         headers: { Accept: 'application/vnd.github+json' } });
       if (!response.ok) throw new Error('Could not check GitHub for updates.');
       const raw = await response.json();
-      const update = readRelease(raw, installed);
+      const update = readRelease(raw, installedVersion);
       setRelease(update);
       if (android) {
         const saved = update?.required ? JSON.stringify({ tag_name: raw.tag_name, body: raw.body, assets: [raw.assets.find(
@@ -63,7 +64,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     if (!android) return;
     void readCacheFile('required-update').then(raw => {
       if (!raw) return;
-      const cached = readRelease(JSON.parse(raw), installed);
+      const cached = readRelease(JSON.parse(raw), installedVersion);
       if (cached?.required) { setRelease(cached); setVisible(true); }
     }).catch(() => {}).finally(() => { void check(false); });
   }, []);
@@ -94,7 +95,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
           <Text accessibilityRole="header" style={styles.panelTitle}>
             {required ? 'Update required' : release ? 'Update available' : 'Smashcapes updates'}
           </Text>
-          <Text style={styles.small}>Installed v{installed}{release ? ` · Latest v${release.version}` : ''}</Text>
+          <Text style={styles.small}>Installed v{installedVersion}{release ? ` · Latest v${release.version}` : ''}</Text>
           {required && <Text style={styles.text}>Update Smashcapes to continue.</Text>}
           {checking ? <Text style={styles.muted}>Checking GitHub…</Text> : release ? <>
             {!!release.notes && <ScrollView style={{ maxHeight: 280 }}>
