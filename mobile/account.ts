@@ -5,7 +5,8 @@ import type { Credentials } from './credentials';
 import { createQueryCache } from './query-cache';
 import type { CachedRequest } from './query-cache';
 
-const configuredUrl = process.env.EXPO_PUBLIC_AUTH_URL?.trim().replace(/\/+$/, '') ?? '';
+const configuredUrl = process.env.EXPO_PUBLIC_AUTH_URL?.trim().replace(/\/+$/, '') ||
+  'https://smashcapes-auth.4leaf-clover-bun.workers.dev';
 export const hasOAuthGateway = /^https:\/\//i.test(configuredUrl) ||
   /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(configuredUrl);
 

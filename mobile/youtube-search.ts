@@ -6,7 +6,7 @@ import { readCacheFile, writeCacheFile } from './cache-storage';
 
 const web = Platform.OS === 'web';
 const keyUrl = 'https://youtube.googleapis.com/youtube/v3/search';
-const lookupCache = 'vod-search-v5';
+const lookupCache = 'vod-search-v6';
 export type VodQuery = string | { text: string; channel: string };
 const entries = new Map<string, { at: number; videos: Vod[] }>();
 const pending = new Map<string, Promise<Vod[]>>();

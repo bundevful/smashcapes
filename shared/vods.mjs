@@ -1,9 +1,10 @@
 import { defaultGame, games } from './games.mjs';
 
+const walito = 'UCg_rb1NQl9KQGWT-epW5_kA';
 export const vodChannels = {
   UCj1J3QuIftjOq9iv_rr7Egw: 'VGBootCamp',
   'UCuqHkuJKCbgarPZSX7-jdGA': 'Coliseo Smash',
-  'UCg_rb1NQl9KQGWT-epW5_kA': 'Walito_10',
+  [walito]: 'Walito_10',
 };
 
 const videoId = /^[A-Za-z0-9_-]{11}$/;
@@ -39,6 +40,11 @@ export function readVodPolicies(value) {
     }));
     return [[game, { game, channels, requireGameTag }]];
   }));
+  // Older catalogs list Walito_10 under Ultimate only. Its Rivals uploads need positive game evidence.
+  if (policies.ssbu?.channels[walito]) {
+    policies.roa2 ??= { game: 'roa2', channels: {}, requireGameTag: [] };
+    policies.roa2.channels[walito] ??= policies.ssbu.channels[walito];
+  }
   for (const policy of Object.values(policies)) {
     policy.sharedGames = {};
     for (const channel of Object.keys(policy.channels)) {
@@ -74,6 +80,7 @@ function matchesGame(title, game, candidates) {
 }
 
 export function fallbackVodPolicy(game = defaultGame) {
+  if (game === 'roa2') return { game, channels: { [walito]: vodChannels[walito] }, requireGameTag: [walito] };
   return { game, channels: game === defaultGame ? vodChannels : {}, requireGameTag: [] };
 }
 

@@ -49,8 +49,10 @@ export function ProfileVods({ playerId, playerTag, events, period, venue, active
   const tournaments = [...new Set(history.map(event => event.tournament).filter(Boolean))];
   const eventFilter = tournaments.includes(selected) ? selected : '';
   const scope = eventFilter ? [eventFilter] : tournaments.slice(0, web ? 2 : 3);
-  const channelQuery = [eventFilter, playerTag, games[game].vodSearchName].filter(Boolean).join(' ');
-  const queries = [...Object.keys(vodChannels).map(channel => ({ channel, text: channelQuery })),
+  const queries = [...Object.keys(vodChannels).map(channel => ({
+    channel,
+    text: [eventFilter, playerTag, policy.sharedGames?.[channel] ? '' : games[game].vodSearchName].filter(Boolean).join(' '),
+  })),
     ...scope.map(event => [event, playerTag, games[game].vodSearchName].filter(Boolean).join(' '))];
   const replaySearch = useVodSearch(queries, active && !loadingChannels, policy, refreshSince);
   const rows = useMemo(() => {

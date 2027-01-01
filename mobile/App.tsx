@@ -5,6 +5,8 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import appConfig from '../app.json';
+import { UpdateLink, UpdateProvider } from './updates';
+import { Credits } from './credits';
 import { defaultGame, games, isGame } from '../shared/games.mjs';
 import type { GameKey } from '../shared/games.mjs';
 import { GameContext, GameLogo } from './game';
@@ -138,6 +140,7 @@ function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
   game: GameKey; changeGame: (game: GameKey) => void;
 }) {
   const { width, progress, visible, close } = drawer;
+  const [credits, setCredits] = useState(false);
   const items: { id: Section; title: string }[] = [
     { id: 'profile', title: 'Profile' }, { id: 'events', title: 'Tournaments' },
     { id: 'fighters', title: 'Fighters' }, { id: 'tier-lists', title: 'Tier Lists' }, { id: 'saved', title: 'Saved' },
@@ -186,8 +189,16 @@ function NavigationDrawer({ drawer, selected, change, game, changeGame }: {
             </Pressable>;
           })}
         </ScrollView>
-        <Text style={[styles.small, local.drawerVersion]}>v{appConfig.expo.version}</Text>
+        <Pressable accessibilityRole="link" focusable={visible} onPress={() => close(() => setCredits(true))}
+          style={{ alignSelf: 'flex-start', paddingHorizontal: 20, paddingVertical: 10 }}>
+          <Text style={styles.muted}>Credits</Text>
+        </Pressable>
+        <View style={[styles.spaceBetween, local.drawerVersion]}>
+          <Text style={styles.small}>v{appConfig.expo.version}</Text>
+          <UpdateLink />
+        </View>
       </Animated.View>
+      <Credits visible={credits} close={() => setCredits(false)} />
     </View>
   );
 }
@@ -462,6 +473,7 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.root}>
         <StatusBar barStyle="light-content" />
+        <UpdateProvider>
         {link ? <>
           {!!error && <Text accessibilityLiveRegion="polite" style={styles.lossText}>{error}</Text>}
           <SavedProvider accountId={link.account.id} key={link.account.id}>
@@ -469,6 +481,7 @@ export default function App() {
           </SavedProvider>
         </> : <Welcome accept={accept} loading={loading} error={error}
           retry={() => setRetry(n => n + 1)} discard={() => { void disconnect(); }} />}
+        </UpdateProvider>
       </SafeAreaView>
     </SafeAreaProvider>
   );

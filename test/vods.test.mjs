@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approvedVods, findPlayerVods, findProfileVods, findSetVod, parseYoutubeApiResults, parseYoutubeSearchPage, vodChannels } from '../shared/vods.mjs';
+import { readVodPolicies, approvedVods, findPlayerVods, findProfileVods, findSetVod, parseYoutubeApiResults, parseYoutubeSearchPage, vodChannels } from '../shared/vods.mjs';
 
 const [vg, col, wal] = Object.keys(vodChannels);
 const video = (id, title, channel = col) => [id, channel, title];
@@ -63,7 +63,6 @@ test('shows player-tagged uploads outside loaded history without assigning a set
 });
 
 test('reads a game-specific channel catalog and prevents shared-channel videos from crossing games', async () => {
-  const { readVodPolicies } = await import('../shared/vods.mjs');
   const policy = readVodPolicies({
     schemaVersion: 1, games: { melee: { [vg]: { name: 'VGBootCamp', requireGameTag: true } } },
   }).melee;
@@ -77,7 +76,6 @@ test('reads a game-specific channel catalog and prevents shared-channel videos f
 });
 
 test('keeps Rivals II VODs separate from other games and the original Rivals', async () => {
-  const { readVodPolicies } = await import('../shared/vods.mjs');
   const channel = 'UCU5wPYxwEmWFtN87zTwFGhw';
   const policy = readVodPolicies({
     schemaVersion: 1, games: { roa2: { [channel]: { name: 'Rivals Esports', requireGameTag: true } } },
@@ -89,7 +87,6 @@ test('keeps Rivals II VODs separate from other games and the original Rivals', a
 });
 
 test('shared channels use fighter evidence only when it separates the games', async () => {
-  const { readVodPolicies } = await import('../shared/vods.mjs');
   const channels = { [vg]: { name: 'Tournament stream' } };
   const policies = readVodPolicies({ schemaVersion: 1, games: { ssbu: channels, melee: channels, roa2: channels } });
   const ultimate = video('abcdefghijk', 'Regional - Sky (Dark Pit) vs. Violet (Fox)', vg);
@@ -109,4 +106,9 @@ test('excludes Rivals II replays from Ultimate even when the channel is listed o
   const rivals = video('abcdefghijk', 'Gamer Guild #5: Sergal (Olympia / Forsburn) Vs Clover (Clairen / Zetterburn) | Winners Round 1', wal);
   const ultimate = video('bcdefghijkl', 'Gamer Guild #4: Clover (Pit) vs. Julls (Kazuya / Terry) | Losers Round 1', wal);
   assert.deepEqual(approvedVods([rivals, ultimate]), [ultimate]);
+  const policies = readVodPolicies({ schemaVersion: 1, games: { ssbu: { [wal]: { name: 'Walito_10' } } } });
+  const approved = approvedVods([rivals, ultimate], policies.roa2);
+  assert.deepEqual(approved, [rivals]);
+  assert.deepEqual(findPlayerVods(approved, [], ['Clover'], { allowUnknownEvents: true }).map(row => row.video), [rivals]);
+  assert.deepEqual(approvedVods([rivals, ultimate], policies.ssbu), [ultimate]);
 });
